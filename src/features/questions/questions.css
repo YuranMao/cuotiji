@@ -2,7 +2,6 @@
 .question-workspace .source-form { display: flex; flex-wrap: wrap; gap: 8px; }
 .source-form input, .source-form select { min-width: 0; flex: 1 1 160px; max-width: 100%; padding: 8px; border: 1px solid #dfe6f1; border-radius: 6px; }
 .source-question-count { margin-left: auto; white-space: nowrap; color: #3556a8; font-size: 13px; }
-.source-auto-tag { flex-shrink: 0; padding: 1px 7px; border-radius: 999px; background: #eef4ff; color: #5b7fc7; font-size: 11px; font-style: normal; line-height: 1.6; }
 .question-source { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: #3556a8; font-size: 12px; }
 .question-source select { flex: 1; min-width: 0; max-width: 100%; background: #f0f5ff; border: 1px solid #d5e0fa; border-radius: 6px; padding: 7px; color: inherit; }
 .question-workspace > .body-row { flex: 1; min-height: 0; }
