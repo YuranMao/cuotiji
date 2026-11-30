@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sb, uploadImage } from '../../lib/supabase';
 import { isNetworkError, withRetry, withTimeout } from '../../lib/request';
+import { applyQueuedUpdates, countQueue, enqueue, flushQueue, listQueue } from '../../lib/offlineQueue';
 import { Modal, Field, NoteInput } from '../../components/ui';
 import { aggregate, buildPracticePaper, chapterSubject, coreToQuestionPayload, inferSubject, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
 import { ChapterOverview, ImagePreview, KnowledgeNote, QuestionCard, ReviewProgress, SourceSelect } from './QuestionParts';
@@ -29,6 +30,9 @@ export default function QuestionWorkspace({ notify }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
+  const [pending, setPending] = useState(0);
+  const offlineRef = useRef(false);
+  useEffect(() => { offlineRef.current = offline; }, [offline]);
   const [sourceError, setSourceError] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -44,7 +48,19 @@ export default function QuestionWorkspace({ notify }) {
   const kp = kps.find(k => k.id === selection.kp);
   const table = selection.core ? 'core_questions' : 'questions';
   const visible = ordered(data[table].filter(q => selection.core ? q.chapter_id === selection.chapter : q.knowledge_point_id === selection.kp));
-  const toast = message => notify?.(message);
+  const toast = useCallback(message => notify?.(message), [notify]);
+  const refreshPending = useCallback(async () => { setPending(await countQueue()); }, []);
+  useEffect(() => { void refreshPending(); }, [refreshPending]);
+  const flush = useCallback(async () => {
+    const result = await flushQueue(async task => {
+      const response = await withTimeout(sb.from(task.table).update(task.payload).eq(task.key.column, task.key.value), 15000, '同步离线修改');
+      if (response.error) throw response.error;
+    });
+    await refreshPending();
+    if (result.sent) toast(`已自动同步 ${result.sent} 项离线修改`);
+    if (result.skipped) toast(`有 ${result.skipped} 项离线修改已失效，已跳过`);
+    return result;
+  }, [refreshPending, toast]);
   const sourceQuestions = preview?.sourceId ? [
     ...data.questions.filter(q => kps.some(k => k.id === q.knowledge_point_id && k.chapter_id === preview.chapterId)).map(q => ({ ...q, _table: 'questions', _previewKey: `questions:${q.id}` })),
     ...data.core_questions.filter(q => q.chapter_id === preview.chapterId).map(q => ({ ...q, _table: 'core_questions', _previewKey: `core_questions:${q.id}` })),
@@ -76,7 +92,8 @@ export default function QuestionWorkspace({ notify }) {
   const reload = useCallback(async ({ silent = false } = {}) => {
     // 缓存优先：有缓存就先渲染，避免网络超时时界面长时间空白
     const cache = await readQuestionCache();
-    const cachedData = cacheToData(cache);
+    const queued = await listQueue();
+    const cachedData = applyQueuedUpdates(cacheToData(cache), queued);
     if (cachedData && (cachedData.chapters.length || cachedData.questions.length)) {
       setData(cachedData);
       setLoading(false);
@@ -95,11 +112,12 @@ export default function QuestionWorkspace({ notify }) {
       if (failure) throw failure.error;
       const sourceFailure = results.slice(4).find(r => r.error);
       setSourceError(sourceFailure ? `来源功能加载失败，请先执行来源迁移 SQL：${sourceFailure.error.message}` : '');
-      const next = Object.fromEntries(tables.map((t, i) => [t, results[i].data || []]));
+      const next = applyQueuedUpdates(Object.fromEntries(tables.map((t, i) => [t, results[i].data || []])), queued);
       setData(next);
       setOffline(false);
       setError('');
       await saveQuestionCache(next);
+      if (queued.length) void flush();
     } catch (err) {
       if (cachedData) {
         setOffline(true);
@@ -108,29 +126,79 @@ export default function QuestionWorkspace({ notify }) {
       }
       throw err;
     }
-  }, [notify]);
+  }, [notify, flush]);
   useEffect(() => { let active = true; reload().catch(err => { if (active) { setError(err.message); notify?.(`加载失败: ${err.message}`); } }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [reload]);
-  useEffect(() => { if (!loading && !offline) void saveQuestionCache(data); }, [data, loading, offline]);
+  useEffect(() => { if (!loading && (data.chapters.length || data.questions.length)) void saveQuestionCache(data); }, [data, loading]);
   useEffect(() => {
     const home = () => { setSelection({ chapter: null, kp: null, core: false }); setSidebarOpen(false); };
     window.addEventListener('cuoti:home', home);
     return () => window.removeEventListener('cuoti:home', home);
   }, []);
+  // 轻量保活 + 自动重试：定期发一个极小的请求，断网恢复后自动补齐离线修改。
+  const syncing = useRef(false);
+  const syncNow = useCallback(async () => {
+    if (syncing.current) return;
+    syncing.current = true;
+    try { await reload({ silent: true }).catch(() => {}); await flush(); }
+    finally { syncing.current = false; }
+  }, [reload, flush]);
+  useEffect(() => {
+    let timer;
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) { setOffline(true); timer = setTimeout(tick, 50000); return; }
+      try {
+        const result = await withTimeout(sb.from('chapters').select('id', { head: true }), 12000, '连接检测');
+        if (result.error) throw result.error;
+        if (cancelled) return;
+        if (offlineRef.current) await syncNow();
+        else setOffline(false);
+      } catch { if (!cancelled) setOffline(true); }
+      if (!cancelled) timer = setTimeout(tick, 50000);
+    };
+    timer = setTimeout(tick, 50000);
+    const online = () => { clearTimeout(timer); void tick(); };
+    const offlineHandler = () => setOffline(true);
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offlineHandler);
+    return () => { cancelled = true; clearTimeout(timer); window.removeEventListener('online', online); window.removeEventListener('offline', offlineHandler); };
+  }, [syncNow]);
   function choose(next) { setSelection(next); setSidebarOpen(false); }
   async function run(action, message) {
     if (lock.current) return false;
     lock.current = true;
     setBusy(true);
     try { await action(); if (message) toast(message); return true; }
-    catch (err) { toast(`操作失败: ${err.message || err}`); return false; }
+    catch (err) {
+      if (isNetworkError(err)) { setOffline(true); toast('网络不通，此操作需要联网，请稍后重试'); }
+      else toast(`操作失败: ${err.message || err}`);
+      return false;
+    }
     finally { lock.current = false; setBusy(false); }
   }
   async function checked(query) { const result = await withTimeout(query, 30000, '保存操作'); if (result.error) throw result.error; return result.data; }
   async function patchRaw(t, id, payload) {
-    await checked(sb.from(t).update(payload).eq('id', id));
-    setData(current => ({ ...current, [t]: current[t].map(item => item.id === id ? { ...item, ...payload } : item) }));
+    const applyLocal = () => setData(current => ({ ...current, [t]: current[t].map(item => item.id === id ? { ...item, ...payload } : item) }));
+    try {
+      await checked(sb.from(t).update(payload).eq('id', id));
+      applyLocal();
+      return false;
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      // 断网时先写本地队列并乐观更新，避免修改丢失。
+      await enqueue({ table: t, key: { column: 'id', value: id }, payload });
+      applyLocal();
+      setOffline(true);
+      void refreshPending();
+      return true;
+    }
   }
-  const patch = (t, id, payload, message) => run(() => patchRaw(t, id, payload), message);
+  const patch = (t, id, payload, message) => run(async () => {
+    const queued = await patchRaw(t, id, payload);
+    if (queued) toast('网络不通，已保存在本地，联网后自动同步');
+    else if (message) toast(message);
+  });
   async function addChapterSourceRaw(chapterId, source) {
     const row = await checked(sb.from('chapter_sources').upsert({ chapter_id: chapterId, source_id: source.id, name: source.name }, { onConflict: 'chapter_id,source_id', ignoreDuplicates: true }).select());
     if (row.length) setData(current => ({ ...current, chapter_sources: [...current.chapter_sources, ...row] }));
@@ -272,8 +340,20 @@ export default function QuestionWorkspace({ notify }) {
           if (!moved || target < 0) return;
           rest.splice(target + (dropAfter ? 1 : 0), 0, moved);
           if (rest.every((q, i) => q.id === original[i].id)) return;
-          try { const results = await Promise.all(rest.map((q, i) => withTimeout(sb.from(t).update({ sort_order: i + 1 }).eq('id', q.id), 20000, '排序保存'))); const fail = results.find(r => r.error); if (fail) throw fail.error; }
-          finally { await reload(); }
+          const updates = rest.map((q, i) => ({ id: q.id, payload: { sort_order: i + 1 } }));
+          // 先本地生效，再尝试写服务端；断网时入队补写。
+          setData(current => ({ ...current, [t]: current[t].map(row => { const found = updates.find(update => update.id === row.id); return found ? { ...row, ...found.payload } : row; }) }));
+          const errors = await Promise.all(updates.map(async ({ id, payload }) => {
+            try { const result = await withTimeout(sb.from(t).update(payload).eq('id', id), 20000, '排序保存'); return result.error || null; }
+            catch (err) { return err; }
+          }));
+          const failures = errors.filter(Boolean);
+          if (!failures.length) return;
+          if (!failures.every(isNetworkError)) throw failures.find(err => !isNetworkError(err));
+          for (const { id, payload } of updates) await enqueue({ table: t, key: { column: 'id', value: id }, payload });
+          setOffline(true);
+          void refreshPending();
+          toast('网络不通，排序已保存在本地，联网后自动同步');
         });
       }
     };
@@ -321,7 +401,7 @@ export default function QuestionWorkspace({ notify }) {
         <div className="main-content" ref={contentRef}><div className="panel active" id="panelCuoti">
           {loading && <p className="question-hint">正在加载…</p>}
           {sourceError && <p className="source-error" role="alert">{sourceError}<button disabled={busy} onClick={() => run(reload)}>重新加载</button></p>}
-          {offline && <p className="question-hint" role="status">离线模式（上次缓存）<button disabled={busy} onClick={() => run(reload)}>重新同步</button></p>}
+          {(offline || pending > 0) && <p className="question-hint" role="status">{offline ? '离线模式（上次缓存）' : '网络已恢复'}{pending > 0 ? ` · ${pending} 项修改待同步` : ''}<button disabled={busy} onClick={() => run(() => reload())}>重新同步</button></p>}
           {error && <div role="alert">加载失败：{error}<button onClick={() => run(async () => { await reload(); setError(''); }, '数据已同步')}>重试</button></div>}
           {!chapter ? <section className="chapter-home">
             <header className="home-heading">
@@ -350,7 +430,7 @@ export default function QuestionWorkspace({ notify }) {
               {selection.core && <p className="question-hint">重要例题集 · 共 {visible.length} 题</p>}
               <div className="question-grid">{visible.map(q => <QuestionCard key={`${table}-${q.id}`} question={q} sources={data.sources} core={selection.core} busy={busy} update={payload => patch(table, q.id, payload, '已保存')} record={correct => record(table, q, correct)} removeLog={index => removeLog(table, q, index)} editAnswer={() => questionModal(q)} preview={() => setPreview({ core: selection.core, ids: visible.map(item => item.id), index: visible.findIndex(item => item.id === q.id) })} previewImage={src => setPreview({ src })} move={() => transfer('move', q)} convert={() => transfer('convert', q)} remove={() => remove(table, q)} editTag={() => setModal({ kind: 'tag', item: q, name: q.tag || '' })} dragProps={dragProps(table, q, selection.core ? selection.chapter : selection.kp)} />)}</div>
               {!visible.length && <div className="empty-state"><p>当前目录暂无{selection.core ? '重要例题' : '错题'}，点击上方按钮添加</p></div>}
-            </> : <ChapterOverview chapter={chapter} kps={kps} questions={data.questions} cores={data.core_questions} sourceProps={{ reviewSource, sources: data.sources, items: data.chapter_sources.filter(s => s.chapter_id === chapter.id), busy: busy || offline, create: (name, parent) => createSource(name, parent, chapter.id), add: id => run(() => addChapterSourceRaw(chapter.id, data.sources.find(s => s.id === id)), '来源已关联'), toggle: item => patch('chapter_sources', item.id, { done: !item.done }, '整理进度已保存'), remove: item => run(async () => { await checked(sb.from('chapter_sources').delete().eq('id', item.id)); setData(current => ({ ...current, chapter_sources: current.chapter_sources.filter(s => s.id !== item.id) })); }, '已移除章节关联') }} />}
+            </> : <ChapterOverview chapter={chapter} kps={kps} questions={data.questions} cores={data.core_questions} sourceProps={{ reviewSource, sources: data.sources, items: data.chapter_sources.filter(s => s.chapter_id === chapter.id), busy, create: (name, parent) => createSource(name, parent, chapter.id), add: id => run(() => addChapterSourceRaw(chapter.id, data.sources.find(s => s.id === id)), '来源已关联'), toggle: item => patch('chapter_sources', item.id, { done: !item.done }, '整理进度已保存'), remove: item => run(async () => { await checked(sb.from('chapter_sources').delete().eq('id', item.id)); setData(current => ({ ...current, chapter_sources: current.chapter_sources.filter(s => s.id !== item.id) })); }, '已移除章节关联') }} />}
           </>}
         </div></div>
       </main>
