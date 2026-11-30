@@ -65,6 +65,11 @@ export default function QuestionWorkspace({ notify }) {
     ...data.questions.filter(q => kps.some(k => k.id === q.knowledge_point_id && k.chapter_id === preview.chapterId)).map(q => ({ ...q, _table: 'questions', _previewKey: `questions:${q.id}` })),
     ...data.core_questions.filter(q => q.chapter_id === preview.chapterId).map(q => ({ ...q, _table: 'core_questions', _previewKey: `core_questions:${q.id}` })),
   ] : [];
+  // 套卷按打开时的顺序取题，但题目数据要从最新 data 读取，否则复习记录不会累计。
+  const practiceQuestions = preview?.practice ? preview.practiceQuestions.map(p => {
+    const row = (p._table === 'core_questions' ? data.core_questions : data.questions).find(r => r.id === p.id);
+    return row ? { ...row, _table: p._table, _previewKey: p._previewKey } : p;
+  }) : [];
   function reviewSource(source) {
     const ids = new Set([source.id]);
     let size;
@@ -446,6 +451,6 @@ export default function QuestionWorkspace({ notify }) {
       <p className="question-hint">本次共抽取 <strong>{practice.picked.length}</strong> 题。</p>
       <div className="modal-btns"><button type="button" className="btn-cancel" disabled={busy} onClick={() => setPractice(null)}>取消</button><button type="button" className="btn-cancel" disabled={busy} onClick={openPractice}>换一批</button><button type="button" className="btn-confirm" disabled={busy || !practice.picked.length} onClick={beginPractice}>开始刷题</button></div>
     </Modal>}
-    {preview && <ImagePreview state={preview} questions={preview.practice ? preview.practiceQuestions : preview.sourceId ? sourceQuestions : data[preview.core ? 'core_questions' : 'questions']} busy={busy} onClose={() => setPreview(null)} record={(q, correct) => record(q._table || (preview.core ? 'core_questions' : 'questions'), q, correct)} update={(q, payload) => patch(q._table || (preview.core ? 'core_questions' : 'questions'), q.id, payload, '答案已保存')} />}
+    {preview && <ImagePreview state={preview} questions={preview.practice ? practiceQuestions : preview.sourceId ? sourceQuestions : data[preview.core ? 'core_questions' : 'questions']} busy={busy} onClose={() => setPreview(null)} record={(q, correct) => record(q._table || (preview.core ? 'core_questions' : 'questions'), q, correct)} update={(q, payload) => patch(q._table || (preview.core ? 'core_questions' : 'questions'), q.id, payload, '答案已保存')} />}
   </div>;
 }
