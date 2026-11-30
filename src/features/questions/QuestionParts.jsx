@@ -35,13 +35,16 @@ export function ReviewProgress({ questions }) {
   </div>;
 }
 
-function ChapterSources({ sources, items, questions, busy, add, toggle, remove, create, reviewSource }) {
+function ChapterSources({ sources, items, questions, busy, add, toggle, remove, create, reviewSource, track }) {
   const counts = new Map(sourceRows(sources, questions).map(s => [s.id, s.count]));
   const parentIds = new Set(sources.map(source => source.parent_id).filter(Boolean));
-  const progressItems = items.filter(item => !parentIds.has(item.source_id));
-  const availableSources = sources.filter(source => !items.some(item => item.source_id === source.id));
+  // 章节题目已标注、但尚未写入来源记录的来源自动补进列表（隐式条目）
+  const usedSourceIds = new Set(questions.map(q => q.source_id).filter(Boolean));
+  const merged = [...items, ...sources.filter(source => usedSourceIds.has(source.id) && !items.some(item => item.source_id === source.id)).map(source => ({ source_id: source.id, name: source.name, done: false, implicit: true }))];
+  const progressItems = merged.filter(item => !parentIds.has(item.source_id));
+  const availableSources = sources.filter(source => !merged.some(item => item.source_id === source.id));
   const included = new Set();
-  for (const item of items) {
+  for (const item of merged) {
     let id = item.source_id;
     while (id && !included.has(id)) {
       included.add(id);
@@ -50,9 +53,9 @@ function ChapterSources({ sources, items, questions, busy, add, toggle, remove, 
   }
   function renderSources(parentId = null) {
     return sources.filter(s => included.has(s.id) && (s.parent_id || null) === parentId).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')).map(source => {
-      const item = items.find(row => row.source_id === source.id);
+      const item = merged.find(row => row.source_id === source.id);
       const children = renderSources(source.id);
-      return <li key={source.id} className={item?.done && !parentIds.has(source.id) ? 'is-done' : ''}><div className="source-tree-row"><div className="source-tree-name">{item && !parentIds.has(source.id) && <input type="checkbox" aria-label={`${source.name}已整理`} checked={item.done} disabled={busy} onChange={() => toggle(item)} />}<button type="button" className={`source-review-link ${parentIds.has(source.id) ? 'source-tree-parent' : ''}`} disabled={busy} title={`专注刷题：${source.name}`} onClick={() => reviewSource(source)}>{source.name}</button></div><strong className="source-question-count">{counts.get(source.id) || 0} 题</strong>{item && <button type="button" disabled={busy} aria-label={`移除章节来源：${source.name}`} onClick={() => remove(item)}>×</button>}</div>{children.length > 0 && <ul>{children}</ul>}</li>;
+      return <li key={source.id} className={item?.done && !parentIds.has(source.id) ? 'is-done' : ''}><div className="source-tree-row"><div className="source-tree-name">{item && !parentIds.has(source.id) && <input type="checkbox" aria-label={`${source.name}已整理`} checked={item.done} disabled={busy} onChange={() => item.implicit ? track(item) : toggle(item)} />}<button type="button" className={`source-review-link ${parentIds.has(source.id) ? 'source-tree-parent' : ''}`} disabled={busy} title={`专注刷题：${source.name}`} onClick={() => reviewSource(source)}>{source.name}</button></div><strong className="source-question-count">{counts.get(source.id) || 0} 题</strong>{item?.implicit && <em className="source-auto-tag" title="由本章节题目自动关联，勾选整理进度后写入来源记录">自动</em>}{item && !item.implicit && <button type="button" disabled={busy} aria-label={`移除章节来源：${source.name}`} onClick={() => remove(item)}>×</button>}</div>{children.length > 0 && <ul>{children}</ul>}</li>;
     });
   }
   const [selected, setSelected] = useState('');
@@ -61,7 +64,7 @@ function ChapterSources({ sources, items, questions, busy, add, toggle, remove, 
   return <aside className="analytics-panel chapter-sources">
     <div className="sources-heading"><h3>来源记录</h3><span>{progressItems.filter(item => item.done).length} / {progressItems.length} 已整理</span></div>
     {availableSources.length > 0 && <form className="source-form" onSubmit={async e => { e.preventDefault(); if (selected && await add(selected)) setSelected(''); }}>
-      <SourceSelect sources={sources} leavesOnly={false} exclude={items.map(item => item.source_id)} value={selected} onChange={setSelected} disabled={busy} label="章节来源" />
+      <SourceSelect sources={sources} leavesOnly={false} exclude={merged.map(item => item.source_id)} value={selected} onChange={setSelected} disabled={busy} label="章节来源" />
       <button disabled={busy || !selected}>关联来源</button>
     </form>}
     <form className="source-form" onSubmit={async e => { e.preventDefault(); if (name.trim() && await create(name.trim(), parent || null)) setName(''); }}>
@@ -70,7 +73,7 @@ function ChapterSources({ sources, items, questions, busy, add, toggle, remove, 
       <button disabled={busy || !name.trim()}>新建并关联</button>
     </form>
     <ul className="source-list source-tree">{renderSources()}</ul>
-    {!items.length && <p className="question-hint">选择共用来源，记录本章节的整理进度。</p>}
+    {!merged.length && <p className="question-hint">选择共用来源，记录本章节的整理进度。</p>}
     <div className="sources-storage">本章节题数，含重要例题 · 父来源包含子来源</div>
   </aside>;
 }

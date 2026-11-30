@@ -199,9 +199,10 @@ export default function QuestionWorkspace({ notify }) {
     if (queued) toast('网络不通，已保存在本地，联网后自动同步');
     else if (message) toast(message);
   });
-  async function addChapterSourceRaw(chapterId, source) {
-    const row = await checked(sb.from('chapter_sources').upsert({ chapter_id: chapterId, source_id: source.id, name: source.name }, { onConflict: 'chapter_id,source_id', ignoreDuplicates: true }).select());
+  async function addChapterSourceRaw(chapterId, source, done = false) {
+    const row = await checked(sb.from('chapter_sources').upsert({ chapter_id: chapterId, source_id: source.id, name: source.name, done }, { onConflict: 'chapter_id,source_id', ignoreDuplicates: true }).select());
     if (row.length) setData(current => ({ ...current, chapter_sources: [...current.chapter_sources, ...row] }));
+    else await reload();
   }
   const createSource = (name, parent_id, chapterId) => run(async () => {
     const source = await checked(sb.from('sources').insert({ name, parent_id }).select().single());
@@ -430,7 +431,7 @@ export default function QuestionWorkspace({ notify }) {
               {selection.core && <p className="question-hint">重要例题集 · 共 {visible.length} 题</p>}
               <div className="question-grid">{visible.map(q => <QuestionCard key={`${table}-${q.id}`} question={q} sources={data.sources} core={selection.core} busy={busy} update={payload => patch(table, q.id, payload, '已保存')} record={correct => record(table, q, correct)} removeLog={index => removeLog(table, q, index)} editAnswer={() => questionModal(q)} preview={() => setPreview({ core: selection.core, ids: visible.map(item => item.id), index: visible.findIndex(item => item.id === q.id) })} previewImage={src => setPreview({ src })} move={() => transfer('move', q)} convert={() => transfer('convert', q)} remove={() => remove(table, q)} editTag={() => setModal({ kind: 'tag', item: q, name: q.tag || '' })} dragProps={dragProps(table, q, selection.core ? selection.chapter : selection.kp)} />)}</div>
               {!visible.length && <div className="empty-state"><p>当前目录暂无{selection.core ? '重要例题' : '错题'}，点击上方按钮添加</p></div>}
-            </> : <ChapterOverview chapter={chapter} kps={kps} questions={data.questions} cores={data.core_questions} sourceProps={{ reviewSource, sources: data.sources, items: data.chapter_sources.filter(s => s.chapter_id === chapter.id), busy, create: (name, parent) => createSource(name, parent, chapter.id), add: id => run(() => addChapterSourceRaw(chapter.id, data.sources.find(s => s.id === id)), '来源已关联'), toggle: item => patch('chapter_sources', item.id, { done: !item.done }, '整理进度已保存'), remove: item => run(async () => { await checked(sb.from('chapter_sources').delete().eq('id', item.id)); setData(current => ({ ...current, chapter_sources: current.chapter_sources.filter(s => s.id !== item.id) })); }, '已移除章节关联') }} />}
+            </> : <ChapterOverview chapter={chapter} kps={kps} questions={data.questions} cores={data.core_questions} sourceProps={{ reviewSource, sources: data.sources, items: data.chapter_sources.filter(s => s.chapter_id === chapter.id), busy, create: (name, parent) => createSource(name, parent, chapter.id), add: id => run(() => addChapterSourceRaw(chapter.id, data.sources.find(s => s.id === id)), '来源已关联'), track: item => run(async () => { const source = data.sources.find(s => s.id === item.source_id); if (source) await addChapterSourceRaw(chapter.id, source, true); }, '已加入来源记录'), toggle: item => patch('chapter_sources', item.id, { done: !item.done }, '整理进度已保存'), remove: item => run(async () => { await checked(sb.from('chapter_sources').delete().eq('id', item.id)); setData(current => ({ ...current, chapter_sources: current.chapter_sources.filter(s => s.id !== item.id) })); }, '已移除章节关联') }} />}
           </>}
         </div></div>
       </main>

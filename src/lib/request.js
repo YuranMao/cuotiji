@@ -1,12 +1,14 @@
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export function withTimeout(promise, ms, label = '请求') {
+  // Supabase 查询是 thenable，每次 .then 都会真正发请求，先转成原生 Promise 避免重复发送。
+  const target = Promise.resolve(promise);
   return Promise.race([
-    promise,
+    target,
     new Promise((_, reject) => {
       const timer = setTimeout(() => reject(new Error(`${label}超时（${ms / 1000}秒）`)), ms);
       // 避免定时器在 promise 已完成后仍持有引用
-      promise.then(() => clearTimeout(timer), () => clearTimeout(timer));
+      target.then(() => clearTimeout(timer), () => clearTimeout(timer));
     }),
   ]);
 }
