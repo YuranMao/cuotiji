@@ -389,3 +389,14 @@ end $$;
 
 notify pgrst, 'reload schema';
 commit;
+
+-- 学科归类（章节）与题型标签（题目）：已有数据库可单独执行此段，支持重复执行。
+alter table public.chapters add column if not exists subject text default '';
+alter table public.questions add column if not exists question_type text default '';
+alter table public.core_questions add column if not exists question_type text default '';
+
+comment on column public.chapters.subject is '学科归类：高数/线代/概率/政治/英语/专业课/其他，用于按学科抽取套卷';
+comment on column public.questions.question_type is '题型：选择/填空/大题';
+comment on column public.core_questions.question_type is '题型：选择/填空/大题';
+
+notify pgrst, 'reload schema';

@@ -26,10 +26,10 @@ export function aggregate(questions) {
   return stats;
 }
 export function questionToCorePayload(q, chapterId) {
-  return { chapter_id: chapterId, image_data: q.image_data, source_id: q.source_id || null, answer: q.answer || '', answer_image: q.answer_image || '', tag: q.note || '', note: '', sort_order: 0, correct_count: q.correct_count || 0, wrong_count: q.wrong_count || 0, review_log: q.review_log || [] };
+  return { chapter_id: chapterId, image_data: q.image_data, source_id: q.source_id || null, answer: q.answer || '', answer_image: q.answer_image || '', question_type: q.question_type || '', tag: q.note || '', note: '', sort_order: 0, correct_count: q.correct_count || 0, wrong_count: q.wrong_count || 0, review_log: q.review_log || [] };
 }
 export function coreToQuestionPayload(q, kpId) {
-  return { knowledge_point_id: kpId, image_data: q.image_data, source_id: q.source_id || null, answer: q.answer || '', answer_image: q.answer_image || '', note: q.tag || '', first_upload_date: localDate(), file_name: q.name || '', sort_order: 0, correct_count: q.correct_count || 0, wrong_count: q.wrong_count || 0, review_log: q.review_log || [] };
+  return { knowledge_point_id: kpId, image_data: q.image_data, source_id: q.source_id || null, answer: q.answer || '', answer_image: q.answer_image || '', question_type: q.question_type || '', note: q.tag || '', first_upload_date: localDate(), file_name: q.name || '', sort_order: 0, correct_count: q.correct_count || 0, wrong_count: q.wrong_count || 0, review_log: q.review_log || [] };
 }
 export function sourcePath(sources, id) {
   const names = [], visited = new Set();
@@ -55,3 +55,76 @@ export function sourceRows(sources, questions = []) {
   return sources.map(s => ({ ...s, path: sourcePath(sources, s.id), count: counts.get(s.id) })).sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'));
 }
 export const normalizeNote = note => String(note || '').replace(/\\begin\{tabular\}(\{[^\n]*\})/g, '\\begin{array}$1').replace(/\\end\{tabular\}/g, '\\end{array}').replace(/\\(?:toprule|midrule|bottomrule)/g, '\\hline');
+
+// 可用学科（章节归类，用于按学科抽取套卷）
+export const SUBJECT_OPTIONS = ['高数', '线代', '概率', '政治', '英语', '专业课', '其他'];
+
+// 按章节名称推断学科，未设置 subject 的旧章节也能被正确归类
+export function inferSubject(name) {
+  const text = String(name || '');
+  if (/高数|高等数学|微积分/.test(text)) return '高数';
+  if (/线代|线性代数/.test(text)) return '线代';
+  if (/概率|概率论|数理统计/.test(text)) return '概率';
+  if (/政治/.test(text)) return '政治';
+  if (/英语/.test(text)) return '英语';
+  if (/专业/.test(text)) return '专业课';
+  return '其他';
+}
+
+export function chapterSubject(chapter) {
+  return chapter?.subject || inferSubject(chapter?.name);
+}
+
+// 题型标签
+export const QUESTION_TYPES = ['选择', '填空', '大题'];
+
+// 给题目附加来源表标识，供混合刷题预览匹配
+export function withTableKeys(questions, table) {
+  return (questions || []).map(q => ({ ...q, _table: table, _previewKey: `${table}:${q.id}` }));
+}
+
+// 套卷抽取计划：学科 -> 题型 -> 数量
+export const PRACTICE_PLAN = {
+  高数: { 选择: 7, 填空: 5, 大题: 5 },
+  线代: { 选择: 3, 填空: 1, 大题: 1 },
+};
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// 按计划抽取题目；返回 { picked, details }
+export function buildPracticePaper({ chapters, kps, questions, cores }, plan = PRACTICE_PLAN) {
+  const chapterSubjectMap = new Map(chapters.map(c => [c.id, chapterSubject(c)]));
+  const kpChapterMap = new Map(kps.map(k => [k.id, k.chapter_id]));
+  const subjectsInUse = new Set(chapters.map(c => chapterSubject(c)));
+  const all = [
+    ...withTableKeys(questions, 'questions'),
+    ...withTableKeys(cores, 'core_questions'),
+  ];
+  const subjectOf = q => {
+    const chapterId = q._table === 'questions' ? kpChapterMap.get(q.knowledge_point_id) : q.chapter_id;
+    return chapterSubjectMap.get(chapterId);
+  };
+  const picked = [];
+  const details = [];
+  for (const subject of Object.keys(plan)) {
+    if (!subjectsInUse.has(subject)) {
+      details.push({ subject, skipped: true, reason: '暂无该学科章节' });
+      continue;
+    }
+    for (const type of Object.keys(plan[subject])) {
+      const requested = plan[subject][type];
+      const candidates = all.filter(q => subjectOf(q) === subject && (q.question_type || '') === type);
+      const chosen = shuffle(candidates).slice(0, requested);
+      picked.push(...chosen);
+      details.push({ subject, type, requested, available: candidates.length, picked: chosen.length });
+    }
+  }
+  return { picked, details };
+}

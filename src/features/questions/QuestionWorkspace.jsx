@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sb, uploadImage } from '../../lib/supabase';
+import { isNetworkError, withRetry, withTimeout } from '../../lib/request';
 import { Modal, Field, NoteInput } from '../../components/ui';
-import { aggregate, coreToQuestionPayload, mastery, ordered, questionToCorePayload, utcDate } from './questionModel';
+import { aggregate, buildPracticePaper, chapterSubject, coreToQuestionPayload, inferSubject, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
 import { ChapterOverview, ImagePreview, KnowledgeNote, QuestionCard, ReviewProgress, SourceSelect } from './QuestionParts';
 import { readQuestionCache, saveQuestionCache } from './questionCache';
 import './questions.css';
@@ -34,6 +35,7 @@ export default function QuestionWorkspace({ notify }) {
   const [modal, setModal] = useState(null);
   const closeModal = useCallback(() => { if (!lock.current) setModal(null); }, []);
   const [preview, setPreview] = useState(null);
+  const [practice, setPractice] = useState(null);
   const drag = useRef(null);
   const contentRef = useRef(null);
   useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [selection.chapter, selection.kp, selection.core]);
@@ -60,9 +62,27 @@ export default function QuestionWorkspace({ notify }) {
     if (!keys.length) return toast('该来源在本章节暂无错题');
     setPreview({ sourceId: source.id, chapterId: chapter.id, title: source.name, ids: keys, index: 0 });
   }
-  const reload = useCallback(async () => {
+  function openPractice() {
+    const paper = buildPracticePaper({ chapters: data.chapters, kps: data.knowledge_points, questions: data.questions, cores: data.core_questions });
+    setPractice(paper);
+  }
+  function beginPractice() {
+    if (!practice?.picked?.length) return toast('暂无可抽取的题目，请先给题目设置题型');
+    const picked = practice.picked;
+    setPractice(null);
+    setPreview({ practice: true, title: '模拟套卷', ids: picked.map(q => q._previewKey), practiceQuestions: picked, index: 0 });
+  }
+  const cacheToData = cache => cache ? ({ chapters: cache.chapters || [], knowledge_points: cache.kps || [], questions: cache.questions || [], core_questions: cache.coreQuestions || cache.core_questions || [], sources: cache.sources || [], chapter_sources: cache.chapter_sources || [] }) : null;
+  const reload = useCallback(async ({ silent = false } = {}) => {
+    // 缓存优先：有缓存就先渲染，避免网络超时时界面长时间空白
+    const cache = await readQuestionCache();
+    const cachedData = cacheToData(cache);
+    if (cachedData && (cachedData.chapters.length || cachedData.questions.length)) {
+      setData(cachedData);
+      setLoading(false);
+    }
     try {
-      const results = await Promise.all(tables.map(async t => {
+      const results = await Promise.all(tables.map(t => withRetry(async () => {
         const rows = [];
         for (let start = 0; ; start += 1000) {
           const result = await sb.from(t).select('*').order('id').range(start, start + 999);
@@ -70,7 +90,7 @@ export default function QuestionWorkspace({ notify }) {
           rows.push(...result.data);
           if (result.data.length < 1000) return { data: rows, error: null };
         }
-      }));
+      }, { retries: 1, timeout: 15000, delay: 600, label: `加载${t}` })));
       const failure = results.slice(0, 4).find(r => r.error);
       if (failure) throw failure.error;
       const sourceFailure = results.slice(4).find(r => r.error);
@@ -78,14 +98,17 @@ export default function QuestionWorkspace({ notify }) {
       const next = Object.fromEntries(tables.map((t, i) => [t, results[i].data || []]));
       setData(next);
       setOffline(false);
+      setError('');
       await saveQuestionCache(next);
     } catch (err) {
-      const cache = await readQuestionCache();
-      if (!cache) throw err;
-      setData({ chapters: cache.chapters || [], knowledge_points: cache.kps || [], questions: cache.questions || [], core_questions: cache.coreQuestions || cache.core_questions || [], sources: cache.sources || [], chapter_sources: cache.chapter_sources || [] });
-      setOffline(true);
+      if (cachedData) {
+        setOffline(true);
+        if (!silent) notify?.(isNetworkError(err) ? `网络不通，已显示离线缓存（${err.message}）` : `加载失败，已显示离线缓存：${err.message}`);
+        return;
+      }
+      throw err;
     }
-  }, []);
+  }, [notify]);
   useEffect(() => { let active = true; reload().catch(err => { if (active) { setError(err.message); notify?.(`加载失败: ${err.message}`); } }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [reload]);
   useEffect(() => { if (!loading && !offline) void saveQuestionCache(data); }, [data, loading, offline]);
   useEffect(() => {
@@ -102,7 +125,7 @@ export default function QuestionWorkspace({ notify }) {
     catch (err) { toast(`操作失败: ${err.message || err}`); return false; }
     finally { lock.current = false; setBusy(false); }
   }
-  async function checked(query) { const result = await query; if (result.error) throw result.error; return result.data; }
+  async function checked(query) { const result = await withTimeout(query, 30000, '保存操作'); if (result.error) throw result.error; return result.data; }
   async function patchRaw(t, id, payload) {
     await checked(sb.from(t).update(payload).eq('id', id));
     setData(current => ({ ...current, [t]: current[t].map(item => item.id === id ? { ...item, ...payload } : item) }));
@@ -140,10 +163,10 @@ export default function QuestionWorkspace({ notify }) {
   }
   function directory(kind, item) {
     if (kind === 'kp' && !chapters.length) return toast('请先添加章节');
-    setModal({ kind, id: item?.id, name: item?.name || '', chapter: item?.chapter_id || selection.chapter || chapters[0]?.id || '', color: item?.color || '', note: item?.note || '' });
+    setModal({ kind, id: item?.id, name: item?.name || '', chapter: item?.chapter_id || selection.chapter || chapters[0]?.id || '', color: item?.color || '', note: item?.note || '', subject: kind === 'chapter' ? (item?.subject || inferSubject(item?.name)) : '' });
   }
   function questionModal(q) {
-    setModal({ kind: 'question', id: q?.id, table, chapter: selection.chapter, kp: selection.kp || kps[0]?.id || '', image: q?.image_data || '', answer: q?.answer || '', answerImage: q?.answer_image || '', tag: q?.tag || '', source_id: q?.source_id || null });
+    setModal({ kind: 'question', id: q?.id, table, chapter: selection.chapter, kp: selection.kp || kps[0]?.id || '', image: q?.image_data || '', answer: q?.answer || '', answerImage: q?.answer_image || '', tag: q?.tag || '', source_id: q?.source_id || null, question_type: q?.question_type || '' });
   }
   function transfer(kind, item) {
     const targetCore = kind === 'convert' ? !selection.core : selection.core;
@@ -170,7 +193,7 @@ export default function QuestionWorkspace({ notify }) {
     const ok = await run(async () => {
       if (m.kind === 'chapter' || m.kind === 'kp') {
         const t = m.kind === 'chapter' ? 'chapters' : 'knowledge_points';
-        const payload = m.kind === 'chapter' ? { name: m.name.trim() } : { name: m.name.trim(), chapter_id: Number(m.chapter), color: m.color, note: m.note };
+        const payload = m.kind === 'chapter' ? { name: m.name.trim(), subject: m.subject || '' } : { name: m.name.trim(), chapter_id: Number(m.chapter), color: m.color, note: m.note };
         if (m.id) await patchRaw(t, m.id, payload);
         else await checked(sb.from(t).insert({ ...payload, sort_order: data[t].filter(item => t === 'chapters' || item.chapter_id === Number(m.chapter)).length + 1 }));
         if (m.kind === 'kp' && m.id === selection.kp) setSelection(s => ({ ...s, chapter: Number(m.chapter) }));
@@ -178,10 +201,11 @@ export default function QuestionWorkspace({ notify }) {
       } else if (m.kind === 'question') {
         const answer_image = await imageUrl(m.answerImage, 'answers');
         const answer = m.answer;
-        if (m.id) await patchRaw(m.table, m.id, { answer, answer_image, source_id: m.source_id });
+        const question_type = m.question_type || '';
+        if (m.id) await patchRaw(m.table, m.id, { answer, answer_image, source_id: m.source_id, question_type });
         else {
           const core = m.table === 'core_questions';
-          const payload = { image_data: await imageUrl(m.image, core ? 'core' : 'questions'), source_id: m.source_id, answer, answer_image, correct_count: 0, wrong_count: 0, review_log: [], ...(core ? { chapter_id: Number(m.chapter), tag: m.tag.trim() } : { knowledge_point_id: Number(m.kp), first_upload_date: utcDate(), file_name: typeof m.image === 'object' ? m.image.name || '' : '' }) };
+          const payload = { image_data: await imageUrl(m.image, core ? 'core' : 'questions'), source_id: m.source_id, answer, answer_image, question_type, correct_count: 0, wrong_count: 0, review_log: [], ...(core ? { chapter_id: Number(m.chapter), tag: m.tag.trim() } : { knowledge_point_id: Number(m.kp), first_upload_date: utcDate(), file_name: typeof m.image === 'object' ? m.image.name || '' : '' }) };
           await checked(sb.from(m.table).insert(payload));
           await reload();
         }
@@ -248,7 +272,7 @@ export default function QuestionWorkspace({ notify }) {
           if (!moved || target < 0) return;
           rest.splice(target + (dropAfter ? 1 : 0), 0, moved);
           if (rest.every((q, i) => q.id === original[i].id)) return;
-          try { const results = await Promise.all(rest.map((q, i) => sb.from(t).update({ sort_order: i + 1 }).eq('id', q.id))); const fail = results.find(r => r.error); if (fail) throw fail.error; }
+          try { const results = await Promise.all(rest.map((q, i) => withTimeout(sb.from(t).update({ sort_order: i + 1 }).eq('id', q.id), 20000, '排序保存'))); const fail = results.find(r => r.error); if (fail) throw fail.error; }
           finally { await reload(); }
         });
       }
@@ -302,7 +326,7 @@ export default function QuestionWorkspace({ notify }) {
           {!chapter ? <section className="chapter-home">
             <header className="home-heading">
               <div><p>错题集</p><h1>章节总览</h1><p>共 {chapters.length} 个章节 · {data.questions.length + data.core_questions.length} 题</p></div>
-              <button className="add-btn" disabled={busy} onClick={() => directory('chapter')}>+ 添加章节</button>
+              <div className="home-actions"><button className="add-btn practice-btn" disabled={busy} onClick={openPractice}>🎯 模拟刷题</button><button className="add-btn" disabled={busy} onClick={() => directory('chapter')}>+ 添加章节</button></div>
             </header>
             <div className="chapter-grid">
               {chapters.map((ch, index) => {
@@ -312,7 +336,7 @@ export default function QuestionWorkspace({ notify }) {
                   <button className="chapter-card-open" onClick={() => choose({ chapter: ch.id, kp: null, core: false })}>
                     <span className="chapter-card-index">{String(index + 1).padStart(2, '0')}</span>
                     <h2>{ch.name}</h2>
-                    <span className="chapter-card-meta">{children.length} 个知识点 · {questions.length} 题</span>
+                    <span className="chapter-card-meta"><span className="chapter-subject-badge">{chapterSubject(ch)}</span>{children.length} 个知识点 · {questions.length} 题</span>
                   </button>
                   <div className="chapter-card-tools"><span className="drag-handle">⠿</span><button className="edit-btn" title="编辑章节" disabled={busy} onClick={() => directory('chapter', ch)}>编辑</button><button className="del-chapter" title="删除章节" disabled={busy} onClick={() => remove('chapters', ch)}>删除</button></div>
                   <ReviewProgress questions={questions} />
@@ -331,7 +355,17 @@ export default function QuestionWorkspace({ notify }) {
         </div></div>
       </main>
     </div>
-    {modal && <Modal title={modal.kind === 'chapter' ? `${modal.id ? '编辑' : '添加'}章节` : modal.kind === 'kp' ? `${modal.id ? '编辑' : '添加'}知识点` : modal.kind === 'question' ? modal.id ? '编辑题目答案' : modal.table === 'core_questions' ? '添加重要例题' : '添加错题' : modal.kind === 'tag' ? '修改题型标签' : modal.kind === 'convert' ? modal.core ? '转为重要例题' : '转为知识点错题' : modal.kind === 'kpMove' ? '转移知识点及其中错题' : '转移题目'} onClose={closeModal}><form onSubmit={saveModal}><fieldset disabled={busy} className="question-form-fields">{['chapter', 'kp', 'tag'].includes(modal.kind) && <Field label={modal.kind === 'tag' ? '题型标签' : '名称'}><input autoFocus required={modal.kind !== 'tag'} value={modal.name} onChange={e => modalUpdate({ name: e.target.value })} /></Field>}{modal.kind === 'kp' && <><Field label="所属章节"><select value={modal.chapter} onChange={e => modalUpdate({ chapter: Number(e.target.value) })}>{chapters.map(ch => <option key={ch.id} value={ch.id}>{ch.name}</option>)}</select></Field><Field label="目录颜色"><select value={modal.color} onChange={e => modalUpdate({ color: e.target.value })}><option value="">默认</option>{colors.map(color => <option key={color} value={color}>{color}</option>)}</select></Field><Field label="笔记"><NoteInput aria-label="知识点笔记" value={modal.note} onChange={e => modalUpdate({ note: e.target.value })} /></Field></>}{modal.kind === 'question' && <>{!modal.id && <>{modal.table === 'core_questions' ? <><Field label="所属章节"><select value={modal.chapter} onChange={e => modalUpdate({ chapter: Number(e.target.value) })}>{chapters.map(ch => <option key={ch.id} value={ch.id}>{ch.name}</option>)}</select></Field><Field label="题型标签"><input value={modal.tag} onChange={e => modalUpdate({ tag: e.target.value })} /></Field></> : <Field label="所属知识点"><select required value={modal.kp} onChange={e => modalUpdate({ kp: Number(e.target.value) })}>{chapters.map(ch => <optgroup key={ch.id} label={ch.name}>{kps.filter(k => k.chapter_id === ch.id).map(k => <option key={k.id} value={k.id}>{ch.name} &gt; {k.name}</option>)}</optgroup>)}</select></Field>}<ImageInput label="上传题目图片" value={modal.image} onChange={image => modalUpdate({ image })} /></>}<Field label="来源"><SourceSelect sources={data.sources} value={modal.source_id} onChange={source_id => modalUpdate({ source_id })} /></Field><Field label="答案"><NoteInput aria-label="文字答案" value={modal.answer} onChange={e => modalUpdate({ answer: e.target.value })} /></Field><ImageInput label="上传答案图片" value={modal.answerImage} onChange={answerImage => modalUpdate({ answerImage })} /></>}{transferModal && <><Field label="目标章节"><select value={modal.chapter} onChange={e => { const ch = Number(e.target.value); const target = kps.find(k => k.chapter_id === ch && !(modal.kind === 'move' && !modal.core && k.id === modal.item.knowledge_point_id)); modalUpdate({ chapter: ch, kp: target?.id || '' }); }}>{modal.allowedChapters.map(ch => <option key={ch.id} value={ch.id}>{ch.name}</option>)}</select></Field>{!modal.chapterOnly && <Field label="目标知识点"><select required value={modal.kp} disabled={!modalKps.length} onChange={e => modalUpdate({ kp: Number(e.target.value) })}>{!modalKps.length && <option value="">该章节无可用知识点</option>}{modalKps.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}</select></Field>}</>}<div className="modal-btns"><button type="button" className="btn-cancel" onClick={() => setModal(null)}>取消</button><button type="submit" className="btn-confirm">{busy ? '保存中…' : '保存'}</button></div></fieldset></form></Modal>}
-    {preview && <ImagePreview state={preview} questions={preview.sourceId ? sourceQuestions : data[preview.core ? 'core_questions' : 'questions']} busy={busy} onClose={() => setPreview(null)} record={(q, correct) => record(q._table || (preview.core ? 'core_questions' : 'questions'), q, correct)} update={(q, payload) => patch(q._table || (preview.core ? 'core_questions' : 'questions'), q.id, payload, '答案已保存')} />}
+    {modal && <Modal title={modal.kind === 'chapter' ? `${modal.id ? '编辑' : '添加'}章节` : modal.kind === 'kp' ? `${modal.id ? '编辑' : '添加'}知识点` : modal.kind === 'question' ? modal.id ? '编辑题目答案' : modal.table === 'core_questions' ? '添加重要例题' : '添加错题' : modal.kind === 'tag' ? '修改题型标签' : modal.kind === 'convert' ? modal.core ? '转为重要例题' : '转为知识点错题' : modal.kind === 'kpMove' ? '转移知识点及其中错题' : '转移题目'} onClose={closeModal}><form onSubmit={saveModal}><fieldset disabled={busy} className="question-form-fields">{['chapter', 'kp', 'tag'].includes(modal.kind) && <Field label={modal.kind === 'tag' ? '题型标签' : '名称'}><input autoFocus required={modal.kind !== 'tag'} value={modal.name} onChange={e => modalUpdate({ name: e.target.value })} /></Field>}{modal.kind === 'chapter' && <Field label="学科（用于抽取套卷）"><select value={modal.subject} onChange={e => modalUpdate({ subject: e.target.value })}><option value="">未设置</option>{SUBJECT_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}</select></Field>}{modal.kind === 'kp' && <><Field label="所属章节"><select value={modal.chapter} onChange={e => modalUpdate({ chapter: Number(e.target.value) })}>{chapters.map(ch => <option key={ch.id} value={ch.id}>{ch.name}</option>)}</select></Field><Field label="目录颜色"><select value={modal.color} onChange={e => modalUpdate({ color: e.target.value })}><option value="">默认</option>{colors.map(color => <option key={color} value={color}>{color}</option>)}</select></Field><Field label="笔记"><NoteInput aria-label="知识点笔记" value={modal.note} onChange={e => modalUpdate({ note: e.target.value })} /></Field></>}{modal.kind === 'question' && <><Field label="题型"><select value={modal.question_type} onChange={e => modalUpdate({ question_type: e.target.value })}><option value="">未设置</option>{QUESTION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</select></Field>{!modal.id && <>{modal.table === 'core_questions' ? <><Field label="所属章节"><select value={modal.chapter} onChange={e => modalUpdate({ chapter: Number(e.target.value) })}>{chapters.map(ch => <option key={ch.id} value={ch.id}>{ch.name}</option>)}</select></Field><Field label="题型标签"><input value={modal.tag} onChange={e => modalUpdate({ tag: e.target.value })} /></Field></> : <Field label="所属知识点"><select required value={modal.kp} onChange={e => modalUpdate({ kp: Number(e.target.value) })}>{chapters.map(ch => <optgroup key={ch.id} label={ch.name}>{kps.filter(k => k.chapter_id === ch.id).map(k => <option key={k.id} value={k.id}>{ch.name} &gt; {k.name}</option>)}</optgroup>)}</select></Field>}<ImageInput label="上传题目图片" value={modal.image} onChange={image => modalUpdate({ image })} /></>}<Field label="来源"><SourceSelect sources={data.sources} value={modal.source_id} onChange={source_id => modalUpdate({ source_id })} /></Field><Field label="答案"><NoteInput aria-label="文字答案" value={modal.answer} onChange={e => modalUpdate({ answer: e.target.value })} /></Field><ImageInput label="上传答案图片" value={modal.answerImage} onChange={answerImage => modalUpdate({ answerImage })} /></>}{transferModal && <><Field label="目标章节"><select value={modal.chapter} onChange={e => { const ch = Number(e.target.value); const target = kps.find(k => k.chapter_id === ch && !(modal.kind === 'move' && !modal.core && k.id === modal.item.knowledge_point_id)); modalUpdate({ chapter: ch, kp: target?.id || '' }); }}>{modal.allowedChapters.map(ch => <option key={ch.id} value={ch.id}>{ch.name}</option>)}</select></Field>{!modal.chapterOnly && <Field label="目标知识点"><select required value={modal.kp} disabled={!modalKps.length} onChange={e => modalUpdate({ kp: Number(e.target.value) })}>{!modalKps.length && <option value="">该章节无可用知识点</option>}{modalKps.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}</select></Field>}</>}<div className="modal-btns"><button type="button" className="btn-cancel" onClick={() => setModal(null)}>取消</button><button type="submit" className="btn-confirm">{busy ? '保存中…' : '保存'}</button></div></fieldset></form></Modal>}
+    {practice && <Modal title="模拟刷题 · 抽取套卷" onClose={() => { if (!busy) setPractice(null); }}>
+      <p className="question-hint">按学科与题型随机抽取：高数 7 选择 / 5 填空 / 5 大题，线代 3 选择 / 1 填空 / 1 大题。未标注题型的题目不会被抽取，题目不足时按现有数量抽取。</p>
+      <table className="practice-plan-table"><thead><tr><th>学科</th><th>题型</th><th>需求</th><th>题库</th><th>抽取</th></tr></thead><tbody>
+        {practice.details.map((d, i) => d.skipped
+          ? <tr key={i} className="practice-skipped"><td colSpan={5}>{d.subject}：{d.reason}</td></tr>
+          : <tr key={i}><td>{d.subject}</td><td>{d.type}</td><td>{d.requested}</td><td className={d.available < d.requested ? 'practice-low' : ''}>{d.available}</td><td><strong>{d.picked}</strong></td></tr>)}
+      </tbody></table>
+      <p className="question-hint">本次共抽取 <strong>{practice.picked.length}</strong> 题。</p>
+      <div className="modal-btns"><button type="button" className="btn-cancel" disabled={busy} onClick={() => setPractice(null)}>取消</button><button type="button" className="btn-cancel" disabled={busy} onClick={openPractice}>换一批</button><button type="button" className="btn-confirm" disabled={busy || !practice.picked.length} onClick={beginPractice}>开始刷题</button></div>
+    </Modal>}
+    {preview && <ImagePreview state={preview} questions={preview.practice ? preview.practiceQuestions : preview.sourceId ? sourceQuestions : data[preview.core ? 'core_questions' : 'questions']} busy={busy} onClose={() => setPreview(null)} record={(q, correct) => record(q._table || (preview.core ? 'core_questions' : 'questions'), q, correct)} update={(q, payload) => patch(q._table || (preview.core ? 'core_questions' : 'questions'), q.id, payload, '答案已保存')} />}
   </div>;
 }

@@ -267,3 +267,24 @@
 .preview-fullscreen-viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
 .preview-fullscreen-canvas { display: flex; width: max-content; min-width: 100%; min-height: 100%; box-sizing: border-box; padding: 16px; }
 .question-workspace .preview-fullscreen-image .preview-fullscreen-canvas > img { display: block; flex-shrink: 0; align-self: center; height: auto; max-width: none; max-height: none; margin: auto; object-fit: contain; background: white; }
+
+/* 题型标签 */
+.question-type-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.question-type-label { font-size: 12px; color: #64748b; }
+.question-type-select { min-width: 0; flex: 1; max-width: 160px; padding: 5px 8px; border: 1px solid #d5e0fa; border-radius: 6px; background: #f0f5ff; color: #3556a8; font: inherit; font-size: 13px; cursor: pointer; }
+
+/* 章节学科徽标 */
+.chapter-subject-badge { display: inline-block; margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #4469d8; font-size: 12px; font-weight: 600; }
+
+/* 首页操作区 */
+.home-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.practice-btn { background: linear-gradient(135deg, #4469d8, #6281d2); color: #fff; }
+.practice-btn:hover { filter: brightness(1.06); }
+
+/* 模拟刷题计划弹窗 */
+.practice-plan-table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 14px; }
+.practice-plan-table th, .practice-plan-table td { padding: 9px 10px; border-bottom: 1px solid #e6eaf2; text-align: left; }
+.practice-plan-table th { color: #64748b; font-weight: 600; font-size: 12px; background: #f8faff; }
+.practice-plan-table .practice-low { color: #b45309; font-weight: 600; }
+.practice-plan-table .practice-skipped td { color: #94a3b8; font-style: italic; }
+.practice-plan-table strong { color: #4469d8; }
