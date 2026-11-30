@@ -36,7 +36,11 @@ export function ReviewProgress({ questions }) {
 }
 
 function ChapterSources({ sources, items, questions, busy, toggle, create, reviewSource, track }) {
-  const counts = new Map(sourceRows(sources, questions).map(s => [s.id, s.count]));
+  // 只统计直接标注该来源的题目；父级没有直接错题时不显示题数。
+  const directCounts = new Map();
+  for (const question of questions) {
+    if (question.source_id) directCounts.set(question.source_id, (directCounts.get(question.source_id) || 0) + 1);
+  }
   const parentIds = new Set(sources.map(source => source.parent_id).filter(Boolean));
   // 来源记录完全由本章节题目的来源标签派生：题目用到哪个来源就显示哪个（含其父级）
   const included = new Set();
@@ -53,7 +57,7 @@ function ChapterSources({ sources, items, questions, busy, toggle, create, revie
     return sources.filter(s => included.has(s.id) && (s.parent_id || null) === parentId).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')).map(source => {
       const row = doneRows.get(source.id);
       const children = renderSources(source.id);
-      return <li key={source.id} className={row?.done && !parentIds.has(source.id) ? 'is-done' : ''}><div className="source-tree-row"><div className="source-tree-name">{!parentIds.has(source.id) && <input type="checkbox" aria-label={`${source.name}已整理`} checked={Boolean(row?.done)} disabled={busy} onChange={() => row ? toggle(row) : track(source)} />}<button type="button" className={`source-review-link ${parentIds.has(source.id) ? 'source-tree-parent' : ''}`} disabled={busy} title={`专注刷题：${source.name}`} onClick={() => reviewSource(source)}>{source.name}</button></div><strong className="source-question-count">{counts.get(source.id) || 0} 题</strong></div>{children.length > 0 && <ul>{children}</ul>}</li>;
+      return <li key={source.id} className={row?.done && !parentIds.has(source.id) ? 'is-done' : ''}><div className="source-tree-row"><div className="source-tree-name">{!parentIds.has(source.id) && <input type="checkbox" aria-label={`${source.name}已整理`} checked={Boolean(row?.done)} disabled={busy} onChange={() => row ? toggle(row) : track(source)} />}<button type="button" className={`source-review-link ${parentIds.has(source.id) ? 'source-tree-parent' : ''}`} disabled={busy} title={`专注刷题：${source.name}`} onClick={() => reviewSource(source)}>{source.name}</button></div>{directCounts.get(source.id) > 0 && <strong className="source-question-count">{directCounts.get(source.id)} 题</strong>}</div>{children.length > 0 && <ul>{children}</ul>}</li>;
     });
   }
   const [name, setName] = useState('');
@@ -67,7 +71,7 @@ function ChapterSources({ sources, items, questions, busy, toggle, create, revie
     </form>
     <ul className="source-list source-tree">{renderSources()}</ul>
     {!included.size && <p className="question-hint">本章题目标注来源后会自动显示在这里。</p>}
-    <div className="sources-storage">本章节题数，含重要例题 · 父来源包含子来源</div>
+    <div className="sources-storage">本章节题数，含重要例题 · 仅统计直接标注该来源的题目</div>
   </aside>;
 }
 
