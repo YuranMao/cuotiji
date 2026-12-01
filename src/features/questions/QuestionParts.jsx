@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MathText, NoteInput } from '../../components/ui';
+import { analyzeKnowledgeMistakes } from '../../lib/ai';
 import { useCachedImage } from '../../lib/useCachedImage';
 import { aggregate, mastery, QUESTION_TYPES, sourceRows } from './questionModel';
 
@@ -135,8 +136,27 @@ export function ChapterOverview({ chapter, kps, questions, cores, sourceProps })
   </section>;
 }
 
-export function KnowledgeNote({ kp, save, busy }) {
-  return <div className="kp-note-block"><div className="kp-note-header"><span className="kp-note-title">我的笔记</span></div><NoteInput aria-label="知识点笔记" placeholder="记录重点、易错点或公式…" value={kp.note} disabled={busy} onSave={save} /></div>;
+function KnowledgeAnalysis({ chapter, kp, questions }) {
+  const [result, setResult] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  async function analyze() {
+    setLoading(true);
+    setError('');
+    try { setResult(await analyzeKnowledgeMistakes({ chapter, kp, questions })); }
+    catch (err) { setError(err.message || String(err)); }
+    finally { setLoading(false); }
+  }
+  return <div className="kp-ai-analysis">
+    <div className="kp-ai-toolbar"><span>读取本知识点 {questions.length} 道错题、答案与备注</span><button type="button" disabled={loading || !questions.length} onClick={analyze}>{loading ? '分析中…' : result ? '重新分析' : '开始分析'}</button></div>
+    {error && <p className="kp-ai-error" role="alert">{error}</p>}
+    {result ? <MathText text={result} className="kp-ai-result" /> : !error && <p className="question-hint">AI 将结合题目图片、文字答案和你的备注，归纳共性错因并给出针对性建议。</p>}
+  </div>;
+}
+
+export function KnowledgeNote({ kp, chapter, questions, save, busy }) {
+  const [tab, setTab] = useState('note');
+  return <div className="kp-note-block"><div className="kp-note-header"><div className="kp-note-tabs" role="tablist" aria-label="知识点学习工具"><button type="button" role="tab" aria-selected={tab === 'note'} className={`kp-note-tab ${tab === 'note' ? 'active' : ''}`} onClick={() => setTab('note')}>我的笔记</button><button type="button" role="tab" aria-selected={tab === 'analysis'} className={`kp-note-tab ${tab === 'analysis' ? 'active' : ''}`} onClick={() => setTab('analysis')}>AI 错因分析</button></div></div>{tab === 'note' ? <MathNote ariaLabel="知识点笔记" placeholder="记录重点、易错点或公式…" value={kp.note} disabled={busy} onSave={save} className="kp-note-content" /> : <KnowledgeAnalysis chapter={chapter} kp={kp} questions={questions} />}</div>;
 }
 
 function MathNote({ value = '', onSave, disabled, placeholder = '点击填写…', ariaLabel, className = '' }) {
