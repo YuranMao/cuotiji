@@ -47,6 +47,7 @@ export default function QuestionWorkspace({ notify }) {
   const chapter = chapters.find(c => c.id === selection.chapter);
   const kp = kps.find(k => k.id === selection.kp);
   const table = selection.core ? 'core_questions' : 'questions';
+  const chapterTotal = chapter ? data.questions.filter(q => kps.some(k => k.id === q.knowledge_point_id && k.chapter_id === chapter.id)).length + data.core_questions.filter(q => q.chapter_id === chapter.id).length : 0;
   const visible = ordered(data[table].filter(q => selection.core ? q.chapter_id === selection.chapter : q.knowledge_point_id === selection.kp));
   const toast = useCallback(message => notify?.(message), [notify]);
   const refreshPending = useCallback(async () => { setPending(await countQueue()); }, []);
@@ -400,7 +401,7 @@ export default function QuestionWorkspace({ notify }) {
           <button className="menu-btn" onClick={() => setSidebarOpen(!sidebarOpen)} title="目录">☰</button>
           <div className="breadcrumb chapter-navigation"><select className="chapter-switcher" aria-label="快速切换章节" value={chapter.id} onChange={e => choose({ chapter: Number(e.target.value), kp: null, core: false })}>{chapters.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{(kp || selection.core) && <><button onClick={() => choose({ chapter: chapter.id, kp: null, core: false })}>章节概况</button><span> &gt; {selection.core ? '★ 重要例题' : kp.name}</span></>}</div>
           {kp && <div className="question-header-tools"><span className="accuracy">正确率 {stats.rate ?? 0}%（{stats.correct}/{stats.attempts}）</span><button className="header-edit-btn" onClick={() => directory('kp', kp)}>编辑知识点</button><span className="kp-color-swatches">{colors.map(color => <button key={color} disabled={busy} className="kp-color-swatch" style={{ background: color }} title={`设置颜色 ${color}`} onClick={() => patch('knowledge_points', kp.id, { color }, '目录颜色已更新')} />)}<button className="kp-color-default" disabled={busy} onClick={() => patch('knowledge_points', kp.id, { color: '' }, '目录颜色已重置')}>默认</button></span></div>}
-          <span className="total-count">总错题数 {data.questions.length}</span>
+          <span className="total-count">本章错题 {chapterTotal}</span>
           {(kp || selection.core) && <button className="add-btn" disabled={busy} onClick={() => questionModal()}>{selection.core ? '+ 重要例题' : '+ 错题'}</button>}
         </div>}
         <div className="main-content" ref={contentRef}><div className="panel active" id="panelCuoti">
