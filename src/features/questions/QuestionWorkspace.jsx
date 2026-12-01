@@ -430,7 +430,7 @@ export default function QuestionWorkspace({ notify }) {
             </div>
             {!loading && !chapters.length && <div className="empty-state"><p>添加章节，即可开始记录错题</p></div>}
           </section> : <>
-            {kp && <KnowledgeNote key={kp.id} kp={kp} chapter={chapter} questions={visible} busy={busy} save={note => patch('knowledge_points', kp.id, { note }, '笔记已保存')} />}
+            {kp && <KnowledgeNote key={kp.id} kp={kp} chapter={chapter} questions={visible} busy={busy} save={note => patch('knowledge_points', kp.id, { note }, '笔记已保存')} saveAnalysis={ai_analysis => patch('knowledge_points', kp.id, { ai_analysis }, 'AI 分析已入库')} />}
             {(kp || selection.core) ? <>
               {selection.core && <p className="question-hint">重要例题集 · 共 {visible.length} 题</p>}
               <div className="question-grid">{visible.map(q => <QuestionCard key={`${table}-${q.id}`} question={q} sources={data.sources} core={selection.core} busy={busy} update={payload => patch(table, q.id, payload, '已保存')} record={correct => record(table, q, correct)} removeLog={index => removeLog(table, q, index)} editAnswer={() => questionModal(q)} preview={() => setPreview({ core: selection.core, ids: visible.map(item => item.id), index: visible.findIndex(item => item.id === q.id) })} previewImage={src => setPreview({ src })} move={() => transfer('move', q)} convert={() => transfer('convert', q)} remove={() => remove(table, q)} editTag={() => setModal({ kind: 'tag', item: q, name: q.tag || '' })} dragProps={dragProps(table, q, selection.core ? selection.chapter : selection.kp)} />)}</div>
