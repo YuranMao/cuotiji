@@ -1,7 +1,7 @@
 import { getSentenceSettings } from '../features/review/reviewModel';
 import { withTimeout } from './request';
 
-const ANALYSIS_PROMPT = '你是一名考研错题诊断老师。请根据学生提供的知识点、全部错题（题目图片）、文字答案、答案图片和备注，分析真实错因。输出：1. 共性错因与知识漏洞；2. 逐题关键问题（引用题号）；3. 针对性纠正方法；4. 后续复习建议。公式使用 LaTeX（$...$ 或 $$...$$）。不要臆造看不到的题目内容；若无法读取图片，仅依据已有文字答案和备注分析，并明确说明。';
+const ANALYSIS_PROMPT = '你是一名考研错题诊断老师。请阅读学生提供的知识点、全部错题（题目图片）、文字答案、答案图片和备注，只做归纳总结，不要逐题回答，不要复述每道题的解题步骤，也不要按题号逐题分析。严格按以下两个标题输出：\n【知识点共性】合并重复问题，归纳这些错题共同考查的概念、共性错因、易混点和知识漏洞。\n【该题型方法总结】提炼该题型通用的识别方法、解题策略和检查要点，形成可复用的方法总结，不写具体每题的完整解答。\n公式使用 LaTeX（$...$ 或 $$...$$）。不要臆造看不到的题目内容；若无法读取图片，仅依据已有文字答案和备注总结，并明确说明。';
 
 export async function analyzeKnowledgeMistakes({ chapter, kp, questions }) {
   const settings = getSentenceSettings();

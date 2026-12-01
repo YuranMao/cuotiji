@@ -150,7 +150,7 @@ function KnowledgeAnalysis({ chapter, kp, questions }) {
   return <div className="kp-ai-analysis">
     <div className="kp-ai-toolbar"><span>读取本知识点 {questions.length} 道错题、答案与备注</span><button type="button" disabled={loading || !questions.length} onClick={analyze}>{loading ? '分析中…' : result ? '重新分析' : '开始分析'}</button></div>
     {error && <p className="kp-ai-error" role="alert">{error}</p>}
-    {result ? <MathText text={result} className="kp-ai-result" /> : !error && <p className="question-hint">AI 将结合题目图片、文字答案和你的备注，归纳共性错因并给出针对性建议。</p>}
+    {result ? <MathText text={result} className="kp-ai-result" /> : !error && <p className="question-hint">AI 将结合题目图片、文字答案和你的备注，总结【知识点共性】与【该题型方法总结】，不逐题复述解题步骤。</p>}
   </div>;
 }
 
