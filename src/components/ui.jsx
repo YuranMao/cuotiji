@@ -81,5 +81,6 @@ export function MathText({ text, className = '' }) {
     else typeset();
     return () => { cancelled = true; window.MathJax?.typesetClear?.([node]); };
   }, [text]);
-  return <div className={className} ref={ref} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>;
+  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+  return <div className={className} ref={ref} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{parts.map((part, i) => part.length > 4 && part.startsWith('**') && part.endsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : part)}</div>;
 }
