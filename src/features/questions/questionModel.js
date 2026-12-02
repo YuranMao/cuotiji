@@ -89,17 +89,25 @@ export const PRACTICE_PLAN = {
   线代: { 选择: 3, 填空: 1, 大题: 1 },
 };
 
-function shuffle(arr) {
+function seededShuffle(arr, seed) {
   const a = [...arr];
+  let s = seed >>> 0;
+  const rand = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 0x100000000; };
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rand() * (i + 1));
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
 }
 
-// 按计划抽取题目；返回 { picked, details }
-export function buildPracticePaper({ chapters, kps, questions, cores }, plan = PRACTICE_PLAN) {
+function seedFromString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+// 按计划抽取题目；相同 seed 得到相同结果，便于每日固定一套卷
+export function buildPracticePaper({ chapters, kps, questions, cores }, plan = PRACTICE_PLAN, seed = 0) {
   const chapterSubjectMap = new Map(chapters.map(c => [c.id, chapterSubject(c)]));
   const kpChapterMap = new Map(kps.map(k => [k.id, k.chapter_id]));
   const subjectsInUse = new Set(chapters.map(c => chapterSubject(c)));
@@ -113,6 +121,8 @@ export function buildPracticePaper({ chapters, kps, questions, cores }, plan = P
   };
   const picked = [];
   const details = [];
+  const base = typeof seed === 'string' ? seedFromString(seed) : seed;
+  let counter = 0;
   for (const subject of Object.keys(plan)) {
     if (!subjectsInUse.has(subject)) {
       details.push({ subject, skipped: true, reason: '暂无该学科章节' });
@@ -121,10 +131,34 @@ export function buildPracticePaper({ chapters, kps, questions, cores }, plan = P
     for (const type of Object.keys(plan[subject])) {
       const requested = plan[subject][type];
       const candidates = all.filter(q => subjectOf(q) === subject && (q.question_type || '') === type);
-      const chosen = shuffle(candidates).slice(0, requested);
+      const chosen = seededShuffle(candidates, base + counter++).slice(0, requested);
       picked.push(...chosen);
       details.push({ subject, type, requested, available: candidates.length, picked: chosen.length });
     }
   }
-  return { picked, details };
+  return { picked, details, seed: typeof seed === 'string' ? seed : '' };
+}
+
+const PAPER_CACHE_KEY = 'practicePaperCache';
+
+export function loadTodayPracticePaper({ chapters, kps, questions, cores }, plan = PRACTICE_PLAN) {
+  const today = new Date().toISOString().slice(0, 10);
+  let cache;
+  try { cache = JSON.parse(localStorage.getItem(PAPER_CACHE_KEY) || '{}'); } catch { cache = {}; }
+  if (cache.date === today && cache.picked?.length) {
+    const picked = cache.picked.map(spec => {
+      const table = spec.table === 'core_questions' ? cores : questions;
+      return table.find(q => String(q.id) === String(spec.id));
+    }).filter(Boolean);
+    if (picked.length === cache.picked.length && picked.length) {
+      return { picked, details: cache.details || [], seed: today, fromCache: true };
+    }
+  }
+  const paper = buildPracticePaper({ chapters, kps, questions, cores }, plan, today);
+  localStorage.setItem(PAPER_CACHE_KEY, JSON.stringify({
+    date: today,
+    details: paper.details,
+    picked: paper.picked.map(q => ({ table: q._table, id: q.id })),
+  }));
+  return { ...paper, fromCache: false };
 }

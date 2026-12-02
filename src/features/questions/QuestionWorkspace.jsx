@@ -3,7 +3,7 @@ import { sb, uploadImage } from '../../lib/supabase';
 import { isNetworkError, withRetry, withTimeout } from '../../lib/request';
 import { applyQueuedUpdates, countQueue, enqueue, flushQueue, listQueue } from '../../lib/offlineQueue';
 import { Modal, Field, NoteInput } from '../../components/ui';
-import { aggregate, buildPracticePaper, chapterSubject, coreToQuestionPayload, inferSubject, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
+import { aggregate, chapterSubject, coreToQuestionPayload, inferSubject, loadTodayPracticePaper, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
 import { ChapterOverview, ImagePreview, KnowledgeNote, QuestionCard, ReviewProgress, SourceSelect } from './QuestionParts';
 import { readQuestionCache, saveQuestionCache } from './questionCache';
 import './questions.css';
@@ -85,7 +85,7 @@ export default function QuestionWorkspace({ notify }) {
     setPreview({ sourceId: source.id, chapterId: chapter.id, title: source.name, ids: keys, index: 0 });
   }
   function openPractice() {
-    const paper = buildPracticePaper({ chapters: data.chapters, kps: data.knowledge_points, questions: data.questions, cores: data.core_questions });
+    const paper = loadTodayPracticePaper({ chapters: data.chapters, kps: data.knowledge_points, questions: data.questions, cores: data.core_questions });
     setPractice(paper);
   }
   function beginPractice() {
@@ -450,7 +450,8 @@ export default function QuestionWorkspace({ notify }) {
           : <tr key={i}><td>{d.subject}</td><td>{d.type}</td><td>{d.requested}</td><td className={d.available < d.requested ? 'practice-low' : ''}>{d.available}</td><td><strong>{d.picked}</strong></td></tr>)}
       </tbody></table>
       <p className="question-hint">本次共抽取 <strong>{practice.picked.length}</strong> 题。</p>
-      <div className="modal-btns"><button type="button" className="btn-cancel" disabled={busy} onClick={() => setPractice(null)}>取消</button><button type="button" className="btn-cancel" disabled={busy} onClick={openPractice}>换一批</button><button type="button" className="btn-confirm" disabled={busy || !practice.picked.length} onClick={beginPractice}>开始刷题</button></div>
+      <p className="question-hint">每日固定一套，防止中途退出重抽。今日已生成：{practice.fromCache ? '从缓存恢复' : '首次抽取'}。</p>
+      <div className="modal-btns"><button type="button" className="btn-cancel" disabled={busy} onClick={() => setPractice(null)}>取消</button><button type="button" className="btn-cancel" disabled={busy || practice.fromCache} title="每天只抽一版，明天会自动生成新卷">{practice.fromCache ? '今日已锁定' : '换今日这套'}</button><button type="button" className="btn-confirm" disabled={busy || !practice.picked.length} onClick={beginPractice}>开始刷题</button></div>
     </Modal>}
     {preview && <ImagePreview state={preview} questions={preview.practice ? practiceQuestions : preview.sourceId ? sourceQuestions : data[preview.core ? 'core_questions' : 'questions']} busy={busy} onClose={() => setPreview(null)} record={(q, correct) => record(q._table || (preview.core ? 'core_questions' : 'questions'), q, correct)} update={(q, payload) => patch(q._table || (preview.core ? 'core_questions' : 'questions'), q.id, payload, '答案已保存')} />}
   </div>;
