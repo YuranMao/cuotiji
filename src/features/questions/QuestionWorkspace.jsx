@@ -6,6 +6,7 @@ import { Modal, Field, NoteInput } from '../../components/ui';
 import { aggregate, chapterSubject, coreToQuestionPayload, inferSubject, loadTodayPracticePaper, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
 import { ChapterOverview, ImagePreview, KnowledgeNote, QuestionCard, ReviewProgress, SourceSelect } from './QuestionParts';
 import { readQuestionCache, saveQuestionCache } from './questionCache';
+import QuestionChat from './QuestionChat';
 import './questions.css';
 
 const tables = ['chapters', 'knowledge_points', 'questions', 'core_questions', 'sources', 'chapter_sources'];
@@ -414,6 +415,7 @@ export default function QuestionWorkspace({ notify }) {
               <div><p>错题集</p><h1>章节总览</h1><p>共 {chapters.length} 个章节 · {data.questions.length + data.core_questions.length} 题</p></div>
               <div className="home-actions"><button className="add-btn practice-btn" disabled={busy} onClick={openPractice}>🎯 模拟刷题</button><button className="add-btn" disabled={busy} onClick={() => directory('chapter')}>+ 添加章节</button></div>
             </header>
+            <QuestionChat data={data} loading={loading} offline={offline} />
             <div className="chapter-grid">
               {chapters.map((ch, index) => {
                 const children = kps.filter(k => k.chapter_id === ch.id);
