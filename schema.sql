@@ -407,3 +407,8 @@ notify pgrst, 'reload schema';
 alter table public.chapters add column if not exists ai_review_advice jsonb;
 comment on column public.chapters.ai_review_advice is '章节真题复习建议：正文、真题来源ID、生成时间及题量';
 notify pgrst, 'reload schema';
+
+-- 章节重要例题错因分析：已有数据库可单独执行此段，支持重复执行。
+alter table public.chapters add column if not exists core_ai_analysis text default '';
+comment on column public.chapters.core_ai_analysis is '本章节重要例题集合的 AI 错因分析';
+notify pgrst, 'reload schema';

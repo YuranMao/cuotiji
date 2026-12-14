@@ -4,7 +4,7 @@ import { isNetworkError, withRetry, withTimeout } from '../../lib/request';
 import { applyQueuedUpdates, countQueue, enqueue, flushQueue, listQueue } from '../../lib/offlineQueue';
 import { Modal, Field, NoteInput } from '../../components/ui';
 import { aggregate, chapterSubject, coreToQuestionPayload, inferSubject, loadTodayPracticePaper, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
-import { ChapterOverview, ImagePreview, KnowledgeNote, QuestionCard, ReviewProgress, SourceSelect } from './QuestionParts';
+import { ChapterOverview, ImagePreview, KnowledgeAnalysis, KnowledgeNote, QuestionCard, ReviewProgress, SourceSelect } from './QuestionParts';
 import { readQuestionCache, saveQuestionCache } from './questionCache';
 import QuestionChat from './QuestionChat';
 import './questions.css';
@@ -435,7 +435,7 @@ export default function QuestionWorkspace({ notify }) {
           </section> : <>
             {kp && <KnowledgeNote key={kp.id} kp={kp} chapter={chapter} questions={visible} busy={busy} save={note => patch('knowledge_points', kp.id, { note }, '笔记已保存')} saveAnalysis={ai_analysis => patch('knowledge_points', kp.id, { ai_analysis }, 'AI 分析已入库')} />}
             {(kp || selection.core) ? <>
-              {selection.core && <p className="question-hint">重要例题集 · 共 {visible.length} 题</p>}
+              {selection.core && <section className="analytics-panel chapter-review-advice"><h3>重要例题 · AI 错因分析</h3><KnowledgeAnalysis key={`core-${chapter.id}`} chapter={chapter} kp={{ name: '重要例题集', ai_analysis: chapter.core_ai_analysis || '' }} questions={visible} core busy={busy} saveAnalysis={core_ai_analysis => patch('chapters', chapter.id, { core_ai_analysis }, '重要例题分析已保存')} /></section>}
               <div className="question-grid">{visible.map(q => <QuestionCard key={`${table}-${q.id}`} question={q} sources={data.sources} core={selection.core} busy={busy} update={payload => patch(table, q.id, payload, '已保存')} record={correct => record(table, q, correct)} removeLog={index => removeLog(table, q, index)} editAnswer={() => questionModal(q)} preview={() => setPreview({ core: selection.core, ids: visible.map(item => item.id), index: visible.findIndex(item => item.id === q.id) })} previewImage={src => setPreview({ src })} move={() => transfer('move', q)} convert={() => transfer('convert', q)} remove={() => remove(table, q)} editTag={() => setModal({ kind: 'tag', item: q, name: q.tag || '' })} dragProps={dragProps(table, q, selection.core ? selection.chapter : selection.kp)} />)}</div>
               {!visible.length && <div className="empty-state"><p>当前目录暂无{selection.core ? '重要例题' : '错题'}，点击上方按钮添加</p></div>}
             </> : <ChapterOverview chapter={chapter} kps={kps} questions={data.questions} cores={data.core_questions} busy={busy} saveAdvice={ai_review_advice => patch('chapters', chapter.id, { ai_review_advice }, '章节复习建议已保存')} sourceProps={{ reviewSource, sources: data.sources, items: data.chapter_sources.filter(s => s.chapter_id === chapter.id), busy, create: (name, parent) => createSource(name, parent), track: source => run(() => addChapterSourceRaw(chapter.id, source, true), '整理进度已保存'), toggle: item => patch('chapter_sources', item.id, { done: !item.done }, '整理进度已保存') }} />}

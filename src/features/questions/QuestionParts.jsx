@@ -192,25 +192,33 @@ export function ChapterOverview({ chapter, kps, questions, cores, sourceProps, b
   </section>;
 }
 
-function KnowledgeAnalysis({ chapter, kp, questions, saveAnalysis }) {
+export function KnowledgeAnalysis({ chapter, kp, questions, saveAnalysis, core = false, busy = false }) {
   const [result, setResult] = useState(kp.ai_analysis || '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [unsaved, setUnsaved] = useState(false);
+  useEffect(() => { if (!unsaved && !loading) setResult(kp.ai_analysis || ''); }, [kp.ai_analysis]);
+  async function persist(analysis) {
+    const saved = await saveAnalysis(analysis);
+    setUnsaved(saved === false);
+    setError(saved === false ? '分析已生成，但入库失败。请确认已执行 schema.sql 中相应的分析字段迁移后重试保存。' : '');
+  }
   async function analyze() {
     setLoading(true);
     setError('');
     try {
-      const analysis = await analyzeKnowledgeMistakes({ chapter, kp, questions });
+      const analysis = await analyzeKnowledgeMistakes({ chapter, kp, questions: core ? questions.map(q => ({ ...q, note: [q.tag && `题型标签：${q.tag}`, q.note].filter(Boolean).join('\n') })) : questions });
       setResult(analysis);
-      const saved = await saveAnalysis(analysis);
-      if (saved === false) setError('分析已生成，但入库失败。请确认已执行 schema.sql 中的 ai_analysis 字段迁移后重试。');
+      setUnsaved(true);
+      await persist(analysis);
     }
     catch (err) { setError(err.message || String(err)); }
     finally { setLoading(false); }
   }
   return <div className="kp-ai-analysis">
-    <div className="kp-ai-toolbar"><span>读取本知识点 {questions.length} 道错题、答案与备注</span><button type="button" disabled={loading || !questions.length} onClick={analyze}>{loading ? '分析中…' : result ? '重新分析' : '开始分析'}</button></div>
+    <div className="kp-ai-toolbar"><span>读取{core ? '本章重要例题集' : '本知识点'} {questions.length} 道{core ? '重要例题' : '错题'}、答案与备注</span><button type="button" disabled={loading || busy || !questions.length} onClick={analyze}>{loading ? '分析中…' : result ? '重新分析' : '开始分析'}</button></div>
     {error && <p className="kp-ai-error" role="alert">{error}</p>}
+    {unsaved && result && <button type="button" disabled={loading || busy} onClick={() => persist(result).catch(err => setError(err.message))}>重试保存分析</button>}
     {result ? <MathText text={result} className="kp-ai-result" /> : !error && <p className="question-hint">AI 将结合题目图片、文字答案和你的备注，按【出题倾向】【知识点共性-归纳题型】【题型方法总结】【逐题思路】【复习价值评估】五部分输出。</p>}
   </div>;
 }
