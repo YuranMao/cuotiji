@@ -3,7 +3,7 @@ import { sb, uploadImage } from '../../lib/supabase';
 import { isNetworkError, withRetry, withTimeout } from '../../lib/request';
 import { applyQueuedUpdates, countQueue, enqueue, flushQueue, listQueue } from '../../lib/offlineQueue';
 import { Modal, Field, NoteInput } from '../../components/ui';
-import { aggregate, chapterSubject, coreToQuestionPayload, inferSubject, loadTodayPracticePaper, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
+import { aggregate, chapterSubject, coreToQuestionPayload, inferSubject, loadTodayPracticePaper, mastery, ordered, PRACTICE_PLAN, questionToCorePayload, sourcePath, QUESTION_TYPES, SUBJECT_OPTIONS, utcDate } from './questionModel';
 import { ChapterOverview, ImagePreview, KnowledgeAnalysis, KnowledgeNote, QuestionCard, ReviewProgress, SourceSelect } from './QuestionParts';
 import { readQuestionCache, saveQuestionCache } from './questionCache';
 import QuestionChat from './QuestionChat';
@@ -50,6 +50,10 @@ export default function QuestionWorkspace({ notify }) {
   const table = selection.core ? 'core_questions' : 'questions';
   const chapterTotal = chapter ? data.questions.filter(q => kps.some(k => k.id === q.knowledge_point_id && k.chapter_id === chapter.id)).length + data.core_questions.filter(q => q.chapter_id === chapter.id).length : 0;
   const visible = ordered(data[table].filter(q => selection.core ? q.chapter_id === selection.chapter : q.knowledge_point_id === selection.kp));
+  if (!selection.core) {
+    const examSourceIds = new Set(data.sources.filter(source => /真题/.test(sourcePath(data.sources, source.id))).map(source => String(source.id)));
+    visible.sort((a, b) => Number(examSourceIds.has(String(b.source_id))) - Number(examSourceIds.has(String(a.source_id))));
+  }
   const toast = useCallback(message => notify?.(message), [notify]);
   const refreshPending = useCallback(async () => { setPending(await countQueue()); }, []);
   useEffect(() => { void refreshPending(); }, [refreshPending]);
