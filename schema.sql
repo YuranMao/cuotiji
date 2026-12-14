@@ -402,3 +402,8 @@ comment on column public.questions.question_type is '题型：选择/填空/大�
 comment on column public.core_questions.question_type is '题型：选择/填空/大题';
 
 notify pgrst, 'reload schema';
+
+-- 章节真题导向复习建议：已有数据库可单独执行此段，支持重复执行。
+alter table public.chapters add column if not exists ai_review_advice jsonb;
+comment on column public.chapters.ai_review_advice is '章节真题复习建议：正文、真题来源ID、生成时间及题量';
+notify pgrst, 'reload schema';

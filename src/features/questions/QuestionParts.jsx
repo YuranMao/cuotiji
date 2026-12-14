@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MathText, NoteInput } from '../../components/ui';
-import { analyzeKnowledgeMistakes } from '../../lib/ai';
+import { analyzeKnowledgeMistakes, chatWithQuestions } from '../../lib/ai';
 import { useCachedImage } from '../../lib/useCachedImage';
 import { aggregate, mastery, QUESTION_TYPES, sourceRows } from './questionModel';
 
@@ -78,7 +78,62 @@ function ChapterSources({ sources, items, questions, busy, toggle, create, revie
 
 const distributionColors = ['#3556a8', '#4b6bc0', '#6281d2', '#7c97df', '#98afe9', '#b4c5f1', '#cedaf7', '#e2e9fc'];
 
-export function ChapterOverview({ chapter, kps, questions, cores, sourceProps }) {
+function ChapterReviewAdvice({ chapter, kps, questions, cores, sources, busy, saveAdvice }) {
+  const saved = chapter.ai_review_advice;
+  const candidates = sourceRows(sources).filter(s => [...questions, ...cores].some(q => String(q.source_id) === String(s.id)));
+  const [selected, setSelected] = useState(() => saved?.source_ids || candidates.filter(s => /真题/.test(s.path)).map(s => String(s.id)));
+  const [result, setResult] = useState(saved || null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [unsaved, setUnsaved] = useState(false);
+  const lock = useRef(false);
+  useEffect(() => {
+    if (saved && !unsaved && !loading) { setResult(saved); setSelected(saved.source_ids || []); }
+  }, [saved]);
+  const matches = q => selected.includes(String(q.source_id));
+  const mistakes = questions.filter(matches);
+  const wrongCores = cores.filter(q => matches(q) && ((q.wrong_count || 0) > 0 || q.review_log?.some(log => log.result === 'wrong')));
+  async function persist(value) {
+    const ok = await saveAdvice(value);
+    setUnsaved(ok === false);
+    if (ok === false) setError('建议已生成但尚未入库，请执行 schema.sql 末尾的章节复习建议字段升级，再点击重试保存。');
+    else setError('');
+  }
+  async function generate() {
+    if (lock.current) return;
+    lock.current = true;
+    setLoading(true);
+    setError('');
+    try {
+      const text = await chatWithQuestions({
+        data: { chapters: [chapter], knowledge_points: kps, questions: mistakes, core_questions: wrongCores, sources, chapter_sources: [] },
+        messages: [{ role: 'user', content: `请为「${chapter.name}」生成真题导向复习建议。以下题目来自用户确认的真题来源：${candidates.filter(s => selected.includes(String(s.id))).map(s => s.path).join('、')}。普通错题均为已做错并收录的题，重要例题只纳入存在答错记录的题。只分析当前提供的题目，不借用其他来源。
+请用工具分批读取相关题目原图和答案，不能仅凭知识点名称推断考查方向。按以下标题输出：
+【真题考查方向】按概念、常规计算、综合应用等归纳考查目标、题型和方法，引用题目唯一key及来源；明确实际读图覆盖范围。
+【优先复习建议】结合错因和复习记录列出应掌握的概念、通用方法、训练动作及自检标准，按高、中、低优先级排列。
+【降低投入与避坑】识别可能冷门的特例、疑似超纲内容、偏题怪题及只适用于特殊结构的技巧，给出减少投入的理由和可替代通法；基础计算不能因繁琐就直接舍弃。真题本身出现过的技巧不可断言不会考，要区分考查目标与非必要的解法技巧。
+【复习边界与行动清单】分清必会、了解即可、待核对大纲的内容，给出下一步复习清单。
+这是做错真题的选择性样本，不代表完整试卷或考试频率，不能把样本少当作冷门证据。没有官方大纲、考试类型或完整历年真题佐证时，必须写明“范围待核实”，不得断言“不会考”“一定超纲”，不得捏造大纲依据。证据不足时明确建议保留基础学习、仅降低偏技巧训练投入。` }],
+      });
+      const value = { text, source_ids: selected, generated_at: new Date().toISOString(), question_count: mistakes.length + wrongCores.length };
+      setResult(value);
+      setUnsaved(true);
+      await persist(value);
+    } catch (err) { setError(err.message || String(err)); }
+    finally { lock.current = false; setLoading(false); }
+  }
+  return <section className="analytics-panel chapter-review-advice">
+    <h3>真题导向复习建议</h3>
+    <p className="question-hint">确认本章真题来源后，结合做错的真题、答案和复习记录，确定复习重点，降低偏题与非必要技巧的投入。名称含“真题”的来源默认勾选，请核对。</p>
+    <fieldset disabled={loading || busy} className="chapter-advice-sources"><legend>作为分析依据的真题来源</legend>{candidates.length ? candidates.map(s => <label key={s.id}><input type="checkbox" checked={selected.includes(String(s.id))} onChange={event => setSelected(current => event.target.checked ? [...current, String(s.id)] : current.filter(id => id !== String(s.id)))} />{s.path}</label>) : <p className="question-hint">本章尚无已标注来源的题目，请先在卡片顶部设置真题来源。</p>}</fieldset>
+    <div className="kp-ai-toolbar"><span>已选 {mistakes.length + wrongCores.length} 道做错的真题（含有答错记录的重要例题）</span><button type="button" disabled={loading || busy || !mistakes.length && !wrongCores.length} onClick={generate}>{loading ? '正在读取真题并分析…' : result ? '重新生成建议' : '生成复习建议'}</button></div>
+    {error && <p className="kp-ai-error" role="alert">{error}</p>}
+    {unsaved && result && <button type="button" disabled={loading || busy} onClick={() => persist(result).catch(err => setError(err.message))}>重试保存建议</button>}
+    {result?.text && <><p className="question-hint">生成于 {new Date(result.generated_at).toLocaleString('zh-CN')} · 当时分析 {result.question_count} 题 · 题库或来源选择变化后请重新生成</p><MathText text={result.text} className="kp-ai-result" /></>}
+  </section>;
+}
+
+export function ChapterOverview({ chapter, kps, questions, cores, sourceProps, busy, saveAdvice }) {
   const groups = kps.filter(k => k.chapter_id === chapter.id).map(k => {
     const items = questions.filter(q => q.knowledge_point_id === k.id);
     return { id: `kp-${k.id}`, name: k.name, questions: items, stats: aggregate(items) };
@@ -99,6 +154,7 @@ export function ChapterOverview({ chapter, kps, questions, cores, sourceProps })
     return { ...g, color: distributionColors[index % distributionColors.length], start, end: offset };
   });
   return <section className="chapter-overview">
+    <ChapterReviewAdvice key={chapter.id} chapter={chapter} kps={kps.filter(k => k.chapter_id === chapter.id)} questions={groups.flatMap(g => g.questions)} cores={core} sources={sourceProps.sources} busy={busy} saveAdvice={saveAdvice} />
     <div className="chapter-dashboard">
       <section className="analytics-panel overview-summary">
         <h3>总体信息</h3>
@@ -182,7 +238,7 @@ export function QuestionCard({ question: q, core, busy, update, record, removeLo
   const [revealed, setRevealed] = useState(false);
   const m = mastery(q);
   const log = q.review_log || [];
-  return <article className="question-card" data-id={q.id} style={core ? { borderLeft: '3px solid #e67e22' } : undefined} {...dragProps}><div className="card-img-wrap" role="button" tabIndex={0} onClick={preview} onKeyDown={e => { if (e.key === 'Enter') preview(); }}><CachedImage src={q.image_data} alt={core ? '重要例题' : '错题'} loading="lazy" draggable={false} /><span className="drag-handle question-card-handle">⠿</span></div><div className="card-info"><div className="question-type-row"><span className="question-type-label">题型</span><select className="question-type-select" aria-label="题型" value={q.question_type || ''} disabled={busy} onChange={e => update({ question_type: e.target.value || '' })}><option value="">未设置</option>{QUESTION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</select></div><div className="question-source"><span>来源</span><SourceSelect sources={sources} value={q.source_id} disabled={busy} onChange={source_id => update({ source_id })} /></div>{!core && <><div className="card-date">首次上传：{q.first_upload_date}</div>{q.file_name && <div className="card-date">{q.file_name}</div>}</>}<div className={`answer-section ${revealed ? 'revealed' : ''}`} onClick={() => setRevealed(true)}><div className="answer-title">答案 <button className="answer-edit-btn" onClick={e => { e.stopPropagation(); editAnswer(); }}>编辑</button></div><MathNote ariaLabel="文字答案" placeholder="填写文字答案…" value={q.answer} disabled={busy} onSave={answer => update({ answer })} className="answer-content" />{q.answer_image && <CachedImage className="answer-image" src={q.answer_image} alt="答案图片" onClick={e => { e.stopPropagation(); if (revealed) previewImage(q.answer_image); else setRevealed(true); }} />}{!revealed && <button className="answer-mask" onClick={() => setRevealed(true)}>点击显示答案</button>}</div><CardNote question={q} busy={busy} save={note => update({ note })} />{core && <div className="question-core-tag">{q.tag || '未分类'} <button onClick={editTag} title="修改题型标签">编辑</button></div>}<div className="progress-section">{m.mastered && <span className="card-badge">✓ 已掌握</span>}<div className="progress-header"><span className="review-label">连续答对 {m.streak} / 5（共答 {m.correct + m.wrong} 次）</span></div><div className="progress-bar-wrap"><div className={`progress-bar-fill ${m.mastered ? 'full' : ''}`} style={{ width: `${Math.min(m.streak / 5 * 100, 100)}%` }} /></div><div className="review-dates">{log.slice(-8).reverse().map((entry, index) => <span key={log.length - 1 - index} className={`review-date-tag ${entry.result === 'correct' ? 'tag-correct' : 'tag-wrong'}`}>{entry.date} {entry.result === 'correct' ? '✓' : '✗'}<button disabled={busy} title="删除这条记录" onClick={() => removeLog(log.length - 1 - index)}>×</button></span>)}</div></div><div className="card-actions"><button className="btn-correct" disabled={busy} onClick={() => record(true)}>答对了</button><button className="btn-wrong" disabled={busy} onClick={() => record(false)}>还不会</button><button className="btn-delete" disabled={busy} onClick={remove}>删除</button><button className="btn-delete" disabled={busy} title="转移题目" onClick={move}>↗</button><button className="btn-delete" disabled={busy} onClick={convert}>{core ? '转为普通题' : '转为例题'}</button></div></div></article>;
+  return <article className="question-card" data-id={q.id} style={core ? { borderLeft: '3px solid #e67e22' } : undefined} {...dragProps}><div className="question-source question-source-first"><span>来源分类</span><SourceSelect sources={sources} value={q.source_id} disabled={busy} onChange={source_id => update({ source_id })} /></div><div className="card-img-wrap" role="button" tabIndex={0} onClick={preview} onKeyDown={e => { if (e.key === 'Enter') preview(); }}><CachedImage src={q.image_data} alt={core ? '重要例题' : '错题'} loading="lazy" draggable={false} /><span className="drag-handle question-card-handle">⠿</span></div><div className="card-info"><div className="question-type-row"><span className="question-type-label">题型</span><select className="question-type-select" aria-label="题型" value={q.question_type || ''} disabled={busy} onChange={e => update({ question_type: e.target.value || '' })}><option value="">未设置</option>{QUESTION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</select></div>{!core && <><div className="card-date">首次上传：{q.first_upload_date}</div>{q.file_name && <div className="card-date">{q.file_name}</div>}</>}<div className={`answer-section ${revealed ? 'revealed' : ''}`} onClick={() => setRevealed(true)}><div className="answer-title">答案 <button className="answer-edit-btn" onClick={e => { e.stopPropagation(); editAnswer(); }}>编辑</button></div><MathNote ariaLabel="文字答案" placeholder="填写文字答案…" value={q.answer} disabled={busy} onSave={answer => update({ answer })} className="answer-content" />{q.answer_image && <CachedImage className="answer-image" src={q.answer_image} alt="答案图片" onClick={e => { e.stopPropagation(); if (revealed) previewImage(q.answer_image); else setRevealed(true); }} />}{!revealed && <button className="answer-mask" onClick={() => setRevealed(true)}>点击显示答案</button>}</div><CardNote question={q} busy={busy} save={note => update({ note })} />{core && <div className="question-core-tag">{q.tag || '未分类'} <button onClick={editTag} title="修改题型标签">编辑</button></div>}<div className="progress-section">{m.mastered && <span className="card-badge">✓ 已掌握</span>}<div className="progress-header"><span className="review-label">连续答对 {m.streak} / 5（共答 {m.correct + m.wrong} 次）</span></div><div className="progress-bar-wrap"><div className={`progress-bar-fill ${m.mastered ? 'full' : ''}`} style={{ width: `${Math.min(m.streak / 5 * 100, 100)}%` }} /></div><div className="review-dates">{log.slice(-8).reverse().map((entry, index) => <span key={log.length - 1 - index} className={`review-date-tag ${entry.result === 'correct' ? 'tag-correct' : 'tag-wrong'}`}>{entry.date} {entry.result === 'correct' ? '✓' : '✗'}<button disabled={busy} title="删除这条记录" onClick={() => removeLog(log.length - 1 - index)}>×</button></span>)}</div></div><div className="card-actions"><button className="btn-correct" disabled={busy} onClick={() => record(true)}>答对了</button><button className="btn-wrong" disabled={busy} onClick={() => record(false)}>还不会</button><button className="btn-delete" disabled={busy} onClick={remove}>删除</button><button className="btn-delete" disabled={busy} title="转移题目" onClick={move}>↗</button><button className="btn-delete" disabled={busy} onClick={convert}>{core ? '转为普通题' : '转为例题'}</button></div></div></article>;
 }
 
 function FullscreenImage({ image, onClose }) {
