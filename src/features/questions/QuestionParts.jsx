@@ -91,8 +91,10 @@ function ChapterReviewAdvice({ chapter, kps, questions, cores, sources, busy, sa
     if (saved && !unsaved && !loading) { setResult(saved); setSelected(saved.source_ids || []); }
   }, [saved]);
   const matches = q => selected.includes(String(q.source_id));
-  const mistakes = questions.filter(matches);
-  const wrongCores = cores.filter(q => matches(q) && ((q.wrong_count || 0) > 0 || q.review_log?.some(log => log.result === 'wrong')));
+  const mistakes = questions;
+  const wrongCores = cores.filter(q => (q.wrong_count || 0) > 0 || q.review_log?.some(log => log.result === 'wrong'));
+  const referenceCores = cores.filter(q => matches(q) || wrongCores.includes(q));
+  const examCount = questions.filter(matches).length + cores.filter(matches).length;
   async function persist(value) {
     const ok = await saveAdvice(value);
     setUnsaved(ok === false);
@@ -106,14 +108,15 @@ function ChapterReviewAdvice({ chapter, kps, questions, cores, sources, busy, sa
     setError('');
     try {
       const text = await chatWithQuestions({
-        data: { chapters: [chapter], knowledge_points: kps, questions: mistakes, core_questions: wrongCores, sources, chapter_sources: [] },
-        messages: [{ role: 'user', content: `请为「${chapter.name}」生成真题导向复习建议。以下题目来自用户确认的真题来源：${candidates.filter(s => selected.includes(String(s.id))).map(s => s.path).join('、')}。普通错题均为已做错并收录的题，重要例题只纳入存在答错记录的题。只分析当前提供的题目，不借用其他来源。
-请用工具分批读取相关题目原图和答案，不能仅凭知识点名称推断考查方向。按以下标题输出：
-【真题考查方向】按概念、常规计算、综合应用等归纳考查目标、题型和方法，引用题目唯一key及来源；明确实际读图覆盖范围。
-【优先复习建议】结合错因和复习记录列出应掌握的概念、通用方法、训练动作及自检标准，按高、中、低优先级排列。
-【降低投入与避坑】识别可能冷门的特例、疑似超纲内容、偏题怪题及只适用于特殊结构的技巧，给出减少投入的理由和可替代通法；基础计算不能因繁琐就直接舍弃。真题本身出现过的技巧不可断言不会考，要区分考查目标与非必要的解法技巧。
-【复习边界与行动清单】分清必会、了解即可、待核对大纲的内容，给出下一步复习清单。
-这是做错真题的选择性样本，不代表完整试卷或考试频率，不能把样本少当作冷门证据。没有官方大纲、考试类型或完整历年真题佐证时，必须写明“范围待核实”，不得断言“不会考”“一定超纲”，不得捏造大纲依据。证据不足时明确建议保留基础学习、仅降低偏技巧训练投入。` }],
+        data: { chapters: [chapter], knowledge_points: kps, questions: mistakes, core_questions: referenceCores, sources, chapter_sources: [] },
+        messages: [{ role: 'user', content: `依据真题，分析「${chapter.name}」全章所有错题的复习价值与复习建议，而不是只分析真题。已提供本章全部普通错题，以及有答错记录的重要例题；选中的真题重要例题即使未答错也只作为考查方向参照，不算错题。
+真题参照仅限用户确认的来源：${candidates.filter(s => selected.includes(String(s.id))).map(s => s.path).join('、')}。其他来源都是待评估的练习题，不能算作真题证据。
+先从真题提炼考查目标、题型、难度与通用方法，再对照本章所有错题的考点、答案、备注、已有分析及复习记录，判断哪些值得优先复习，哪些只需了解或降低投入。用工具分批读取真题和需要核实的错题原图、答案，不能凭知识点名称臆测题意。
+只输出要点式结论，总计不超过8条、正文不超过450字，不要长篇解释、逐题罗列、完整解答或重复题干。固定使用三个标题：
+【真题导向】1—2条：概括核心考查方向与常用方法，简短标明真题来源或代表题key。
+【优先复习】2—3条：按优先级给出本章应重点练的错题类型、通用方法与具体训练动作，合并同类错题。
+【降低投入】1—3条：指出与真题目标偏离的偏难怪题、特殊技巧或疑似超纲内容，给出一句理由及处理建议；没有可靠证据时明确写“暂无充分依据降低投入”。
+基础计算不能仅因繁琐就舍弃；区分真题考查目标和非必要的特殊解法。已收录真题是选择性样本，不能用出现少或没出现过证明冷门、不考。缺少大纲或完整真题佐证时只说“范围待核实”，不能断言“一定超纲”“不会考”。若图片未读全，仅用一句短注说明判断范围。` }],
       });
       const value = { text, source_ids: selected, generated_at: new Date().toISOString(), question_count: mistakes.length + wrongCores.length };
       setResult(value);
@@ -124,9 +127,9 @@ function ChapterReviewAdvice({ chapter, kps, questions, cores, sources, busy, sa
   }
   return <section className="analytics-panel chapter-review-advice">
     <h3>真题导向复习建议</h3>
-    <p className="question-hint">确认本章真题来源后，结合做错的真题、答案和复习记录，确定复习重点，降低偏题与非必要技巧的投入。名称含“真题”的来源默认勾选，请核对。</p>
+    <p className="question-hint">以选定真题为参照，评估本章全部错题，简短输出优先复习与降低投入的要点。名称含“真题”的来源默认勾选，请核对。</p>
     <fieldset disabled={loading || busy} className="chapter-advice-sources"><legend>作为分析依据的真题来源</legend>{candidates.length ? candidates.map(s => <label key={s.id}><input type="checkbox" checked={selected.includes(String(s.id))} onChange={event => setSelected(current => event.target.checked ? [...current, String(s.id)] : current.filter(id => id !== String(s.id)))} />{s.path}</label>) : <p className="question-hint">本章尚无已标注来源的题目，请先在卡片顶部设置真题来源。</p>}</fieldset>
-    <div className="kp-ai-toolbar"><span>已选 {mistakes.length + wrongCores.length} 道做错的真题（含有答错记录的重要例题）</span><button type="button" disabled={loading || busy || !mistakes.length && !wrongCores.length} onClick={generate}>{loading ? '正在读取真题并分析…' : result ? '重新生成建议' : '生成复习建议'}</button></div>
+    <div className="kp-ai-toolbar"><span>以 {examCount} 道真题为参照 · 评估全章 {mistakes.length + wrongCores.length} 道错题</span><button type="button" disabled={loading || busy || !examCount || !mistakes.length && !wrongCores.length} onClick={generate}>{loading ? '正在读取真题并分析…' : result ? '重新生成建议' : '生成复习建议'}</button></div>
     {error && <p className="kp-ai-error" role="alert">{error}</p>}
     {unsaved && result && <button type="button" disabled={loading || busy} onClick={() => persist(result).catch(err => setError(err.message))}>重试保存建议</button>}
     {result?.text && <><p className="question-hint">生成于 {new Date(result.generated_at).toLocaleString('zh-CN')} · 当时分析 {result.question_count} 题 · 题库或来源选择变化后请重新生成</p><MathText text={result.text} className="kp-ai-result" /></>}
