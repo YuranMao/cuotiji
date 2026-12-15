@@ -222,7 +222,7 @@ export default function QuestionWorkspace({ notify }) {
   function record(t, q, correct) {
     const field = correct ? 'correct_count' : 'wrong_count';
     const review_log = [...(q.review_log || []), { date: utcDate(), result: correct ? 'correct' : 'wrong' }];
-    return patch(t, q.id, { [field]: (q[field] || 0) + 1, review_log }, correct ? mastery({ review_log }).mastered ? '恭喜！已掌握！' : `答对了（连续 ${mastery({ review_log }).streak}/5）` : '已记录答错');
+    return patch(t, q.id, { [field]: (q[field] || 0) + 1, review_log }, correct ? mastery({ review_log }).mastered ? '恭喜！已掌握！' : `答对了（连续 ${mastery({ review_log }).streak}/3）` : '已记录答错');
   }
   function removeLog(t, q, index) {
     if (!window.confirm('确定删除这条正确/错误记录吗？')) return;

@@ -10,7 +10,7 @@ export function mastery(question) {
   for (let i = log.length - 1; i >= 0 && log[i].result === 'correct'; i--) streak++;
   const correct = question.correct_count || 0;
   const wrong = question.wrong_count || 0;
-  return { streak, correct, wrong, mastered: streak >= 5, reviewed: log.length > 0 || correct + wrong > 0 };
+  return { streak, correct, wrong, mastered: streak >= 3, reviewed: log.length > 0 || correct + wrong > 0 };
 }
 export function aggregate(questions) {
   const stats = { total: questions.length, mastered: 0, reviewing: 0, unreviewed: 0, correct: 0, wrong: 0 };
